@@ -177,6 +177,23 @@ Set `"attestation_key": {"frontmatter": "ddx.id"}` in `.innsigle/config.json` to
 key seals by a stable front-matter id so a rename keeps its seal. Pin
 `keys.human` in the same file. Design: ADR-005 and FEAT-006 under `docs/helix/`.
 
+## Evidence ledgers
+
+Some tools know more than a composition: which sentences quote a source, which
+only cite one, and which have nothing recorded behind them. Seal such a ledger
+with the content it describes:
+
+```bash
+innsigle seal report.md --evidence evidence.json
+innsigle verify report.md --evidence evidence.json
+```
+
+Innsigle checks that the ledger names those bytes and that its totals recount
+from its entries, then signs the totals. It does not check that the labels are
+right, and it gives no hallucination score.
+[Stemma](https://github.com/DocumentDrivenDX/stemma) is the first tool being
+built to write one. Format: CONTRACT-001 v1.3.
+
 ## Automatic colophons from agent sessions
 
 Your Claude Code transcripts already record who wrote what.

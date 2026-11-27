@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://innsigle.dev/schema/evidence-ledger/v1.json",
+  "title": "Innsigle evidence ledger v1",
+  "description": "Fields Innsigle reads; producers may add others. The recount of totals and unique unit ids are rules of CONTRACT-001 that this schema cannot express.",
+  "type": "object",
+  "required": [
+    "ledger",
+    "schema",
+    "subjects",
+    "units",
+    "totals"
+  ],
+  "properties": {
+    "ledger": {
+      "const": "evidence-ledger/1"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_./-]{0,63}$"
+    },
+    "subjects": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "sha256"
+        ],
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "labels",
+          "chars"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_./-]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_./-]{0,63}$"
+            }
+          },
+          "chars": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_./-]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "units",
+        "chars",
+        "labels"
+      ]
+    }
+  }
+}

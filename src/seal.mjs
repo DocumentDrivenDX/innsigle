@@ -27,6 +27,7 @@ import {
 import { proposeColo, syncProvenance, validateHumanInput } from "./provenance/index.mjs";
 import { checkAttestation, collectStatus, filesMatchingGlobs } from "./status.mjs";
 import { carryOver, confirmTTY } from "./review.mjs";
+import { attachEvidence, evidenceLines } from "./evidence.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
 import { COMPOSITIONS, kindFromFrontmatter } from "./site-pages.mjs";
 import {
@@ -86,7 +87,9 @@ function positionalContent(args) {
         a === "--op-ref" ||
         a === "--op-account" ||
         a === "--transcript-dir" ||
-        a === "--provenance-uri"
+        a === "--provenance-uri" ||
+        a === "--evidence" ||
+        a === "--evidence-uri"
       ) {
         i++; // skip value
       }
@@ -126,6 +129,15 @@ function resolveColophon(args, project, contentPath) {
     throw new Error(`kind must be model-primary|human-authored|mixed (got ${kind})`);
   }
   return structuredClone(EXAMPLE_COLO[kind]);
+}
+
+/** The colophon of the claim being replaced, if it can be read. */
+function previousColophon(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")).payload.colophon;
+  } catch {
+    return undefined;
+  }
 }
 
 function loadPrivateKey(args, project, role = "human") {
@@ -313,6 +325,11 @@ function runSealStale(args, deps) {
     const srcAbs = join(project.repoRoot, e.source);
     const contentBytes = readFileSync(srcAbs);
     const old = e.attestation.payload;
+    if (old.colophon?.evidence) {
+      // The signed counts describe the old bytes; only a rebuilt ledger can replace them.
+      log(`skip (evidence describes the old content; rebuild the ledger and seal with --evidence): ${e.source}`);
+      continue;
+    }
     const role = roleForComposition(old.colophon?.composition);
     let material;
     try {
@@ -473,6 +490,19 @@ function runSealAll(args, deps) {
       return 5;
     }
     const colophon = structuredClone(EXAMPLE_COLO[kind]);
+    const previous = existsSync(outPath) ? previousColophon(outPath) : undefined;
+    if (previous?.evidence) {
+      let sameContent = false;
+      try {
+        sameContent = JSON.parse(readFileSync(outPath, "utf8")).payload.subjects[0].digest.value === digestHex;
+      } catch {
+        /* treated as changed */
+      }
+      // A bulk run reads no ledger: it leaves such a claim as it is.
+      log(`skip (claim carries evidence; seal this file with --evidence): ${rel}${sameContent ? "" : " (content changed, claim is stale)"}`);
+      omitted++;
+      continue;
+    }
     if (!force && existsSync(outPath)) {
       try {
         const prev = JSON.parse(readFileSync(outPath, "utf8"));
@@ -681,6 +711,17 @@ export function runSeal(args, deps) {
   const outPath =
     arg(args, "--out") ||
     defaultAttestationPath(project.repoRoot, contentPath, slugOpts(project));
+  const evidencePath = arg(args, "--evidence");
+  if (args.includes("--evidence") && !evidencePath) {
+    err("INVALID: --evidence needs a ledger file");
+    return 5;
+  }
+  try {
+    attachEvidence(colophon, { path: evidencePath, uri: arg(args, "--evidence-uri"), contentDigest: digestHex });
+  } catch (e) {
+    err(`INVALID: ${e.message}`);
+    return 5;
+  }
 
   // Idempotence (PLAN-001 A2): no-op only when the existing attestation covers
   // identical bytes AND carries the same colophon we are about to sign (F5) —
@@ -712,6 +753,10 @@ export function runSeal(args, deps) {
       err("not sealed: declined");
       return 1;
     }
+  }
+
+  if (!colophon.evidence && previousColophon(outPath)?.evidence) {
+    log("warn: the previous claim carried evidence and this one will not (pass --evidence <ledger.json> to keep it)");
   }
 
   const role = arg(args, "--role") || roleForComposition(colophon.composition);
@@ -752,6 +797,7 @@ export function runSeal(args, deps) {
   if (colophon.human_input) {
     log(`human_input=${colophon.human_input.percent}% (declared, method ${colophon.human_input.method})`);
   }
+  if (colophon.evidence) for (const line of evidenceLines(colophon.evidence, true)) log(line);
   log(`key_id=${issuer.key_id}`);
   if (uri) log(`uri=${uri}`);
   log(`next: copy ${PATHS.public}/ into site /.well-known/innsigle/ (see ${PATHS.agents})`);

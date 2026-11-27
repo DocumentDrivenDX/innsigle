@@ -29,6 +29,7 @@ import {
   validateHumanInput,
 } from "./provenance/index.mjs";
 import { PLAIN_TYPE } from "./profile.mjs";
+import { attachEvidence, checkEvidence, evidenceLines } from "./evidence.mjs";
 import { runProfile } from "./profile-cli.mjs";
 
 const EXIT = { ok: 0, usage: 1, badSig: 2, contentMismatch: 3, badKey: 4, badSchema: 5 };
@@ -74,8 +75,11 @@ Low-level:
   innsigle keygen --out-dir <dir>
   innsigle keys template --issuer-id <id> --issuer-name <name> --public-key <b64url> --key-id <id> [--out file]
   innsigle claim build --content <file> [--uri <uri>] --colo <colo.json> [issuer flags…] [--out file]
+                       [--evidence <ledger.json>] [--evidence-uri <uri>]
   innsigle sign --claim <file> [--key <private.pem>] [--out file]
   innsigle verify --attestation <file> --content <file> --keys <file>
+  innsigle seal <file> --evidence <ledger.json> [--evidence-uri <uri>]
+  innsigle verify <file> --evidence <ledger.json>   # also check the signed evidence ledger
   innsigle colo example --kind model-primary|human-authored|mixed [--human-input]
                                        # --human-input: include a valid example of the optional
                                        # declared human_input measure (method hi1, CONTRACT-001 v1.1)
@@ -205,6 +209,16 @@ function cmdClaimBuild(args) {
     }
   }
   colophon.schema_version = "1";
+  try {
+    attachEvidence(colophon, {
+      path: arg(args, "--evidence"),
+      uri: arg(args, "--evidence-uri"),
+      contentDigest: sha256Hex(readFileSync(contentPath)),
+    });
+  } catch (e) {
+    console.error(`INVALID: ${e.message}`);
+    process.exit(EXIT.badSchema);
+  }
   const uri = arg(args, "--uri");
   const cfg = repoConfig();
   const issuerId = arg(args, "--issuer-id") || cfg?.issuer?.id;
@@ -394,6 +408,21 @@ function cmdVerify(args) {
     console.error("INVALID: bad_signature");
     process.exit(EXIT.badSig);
   }
+  const evidence = payload.colophon?.evidence;
+  const evidencePath = arg(args, "--evidence");
+  if (args.includes("--evidence")) {
+    if (!evidencePath || !evidence) {
+      console.error(`INVALID: ${evidence ? "--evidence needs a ledger file" : "the claim carries no evidence"}`);
+      process.exit(EXIT.badSchema);
+    }
+    try {
+      checkEvidence(evidence, evidencePath, contentHash);
+    } catch (e) {
+      console.error("INVALID: evidence_mismatch");
+      console.error(e.message);
+      process.exit(EXIT.contentMismatch);
+    }
+  }
   console.log("VALID");
   console.log(`issuer=${payload.issuer.id}`);
   console.log(`key_url=${payload.issuer.key_url}`);
@@ -403,6 +432,7 @@ function cmdVerify(args) {
       `human_input=${payload.colophon.human_input.percent}% (declared, method ${payload.colophon.human_input.method})`,
     );
   }
+  if (evidence) for (const line of evidenceLines(evidence, Boolean(evidencePath))) console.log(line);
   console.log(`key_id=${sigBlock.key_id}`);
   process.exit(EXIT.ok);
 }

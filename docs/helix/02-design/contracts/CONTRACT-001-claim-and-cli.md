@@ -20,9 +20,9 @@ created: 2026-07-22
 
 **Contract ID:** CONTRACT-001  
 **Type:** schema + CLI  
-**Version:** v1.2  
+**Version:** v1.3  
 **Status:** draft (normative for implementers; bump version on breaking field changes)  
-**Related:** ADR-001; ADR-003; ADR-005; claim-system.md; PRD FR-1–4a, FR-8–12, FR-18–25
+**Related:** ADR-001; ADR-003; ADR-005; ADR-006; claim-system.md; PRD FR-1–4a, FR-8–12, FR-18–25
 
 ## Purpose
 
@@ -84,6 +84,7 @@ A claim payload MUST be a JSON object with:
 | `composition` | string | yes | MUST be one of `human-authored`, `mixed`, `model-primary` |
 | `ingredients` | array | yes | MAY be empty only if composition is `human-authored` and notes explain; SHOULD list tools/models when used |
 | `notes` | string or null | no | Free text; MUST NOT replace required composition honesty |
+| `evidence` | object | no | Signed summary of an evidence ledger (v1.3, below) |
 | `human_input` | object | no | Declared human-input measure (v1.1); when present MUST satisfy the human_input rules below. MUST be omitted (never null) when journal evidence is absent |
 
 #### ingredient object
@@ -122,6 +123,45 @@ reach a target percent.
 `composition` to `human-authored` solely because an editorial tool (including
 sloptimizer) rewrote model-primary text. Tools MUST be listable as
 `kind: "tool"`.
+
+#### evidence object and evidence ledger (v1.3, ADR-006)
+
+An **evidence ledger** is a JSON file that another tool writes about one or more
+outputs. Innsigle reads only these fields; it ignores others and does not
+interpret label names or values.
+
+| Element | Type | Rules |
+|---------|------|-------|
+| `ledger` | string | MUST be `evidence-ledger/1` |
+| `schema` | string | The producing tool's format, a plain name |
+| `subjects[]` | array | Non-empty; each has `sha256`, the lowercase hex digest of a file the ledger describes |
+| `units[]` | array | Each has a unique non-empty `id`, `labels` (plain name to plain value), and `chars` (plain name to non-negative integer) |
+| `totals` | object | `units` (their number), `chars` (the sum of each key), `labels` (for each label name, the number of units with each value). MUST equal the recount |
+
+A plain name or value matches `^[a-z0-9][a-z0-9_./-]{0,63}$`, because `verify`
+prints it. Schema: `schemas/evidence-ledger.schema.json`.
+
+The colophon's `evidence` object is `{ledger, schema, digest: {alg: "sha256",
+value}, totals, uri?}`. `digest` is over the ledger file's exact bytes.
+
+- `seal` and `claim build` MUST make it only from a ledger file given with
+  `--evidence`, MUST refuse (exit 5) a ledger that fails the rules above or
+  whose `subjects` lack the content digest, and MUST refuse a colophon input
+  that already holds `evidence`.
+- `verify` MUST say that the ledger was not checked unless `--evidence <file>`
+  is given. With it, `verify` MUST fail (exit 3, `evidence_mismatch`) unless
+  the file's digest, subject, recount, `schema`, and `totals` all agree, and
+  MUST fail (exit 5) when the claim carries no evidence.
+- Every count `verify` prints is given with the number of units.
+- Evidence MUST NOT move to other bytes. `seal --stale` and `seal --all` read
+  no ledger, so they leave a claim that carries evidence unchanged and say so.
+  Sealing one file without `--evidence` drops it and warns.
+- `verify --all` checks signatures and content digests only; it reads no ledger.
+
+A checked ledger shows that the signer vouched for these counts about these
+bytes. It does not show that a unit covers what it says, that any label is
+right, or that any text is true. Implementations MUST NOT present it as a
+verdict, a hallucination score, or a purity ranking (FR-26a).
 
 ### Attestation envelope
 

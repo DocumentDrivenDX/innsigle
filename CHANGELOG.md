@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Evidence ledgers** (CONTRACT-001 v1.3, ADR-006). `seal` and `claim build`
+  take `--evidence <ledger.json>`: another tool's per-unit record of what stands
+  behind the content. Innsigle checks that it names the sealed bytes and that
+  its totals recount, then signs the totals and the ledger's digest.
+  `verify <file> --evidence <ledger.json>` repeats the checks. Counts are
+  printed with their totals; none is a verdict.
+- `seal --stale` and `seal --all` leave a claim that carries evidence unchanged
+  and say so, so evidence never moves to other bytes or disappears in bulk.
+
 ## [0.7.0] — 2026-11-10
 
 Human review as a first-class, signed claim, and a way to carry it through a
