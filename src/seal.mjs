@@ -430,6 +430,7 @@ function runSealAll(args, deps) {
   }
 
   const force = args.includes("--force");
+  const auto = args.includes("--auto");
   const kindOverride = arg(args, "--kind");
   if (kindOverride && !EXAMPLE_COLO[kindOverride]) {
     err("INVALID: kind must be model-primary|human-authored|mixed");
@@ -438,10 +439,10 @@ function runSealAll(args, deps) {
   const fmConfig = project.config.kind_from_frontmatter;
   const fromFm = fmConfig !== false;
   const fmField = fmConfig && typeof fmConfig === "object" ? fmConfig.field : undefined;
-  // default_composition used to be unreachable: kindFromFrontmatter always
-  // returned a string, so the `if (!kind)` below never fired. Pass it in as
-  // the fallback so the setting actually does something.
-  const fallbackKind = project.config.default_composition || "mixed";
+  // Unmarked content is assumed model-primary (handled automatically by the
+  // build key in CI) unless a repo explicitly sets default_composition.
+  const fallbackKind = project.config.default_composition || "model-primary";
+  const keysDocForCheck = existsSync(project.keysPath) ? loadKeysDoc(project) : null;
   let sealed = 0;
   let skipped = 0;
   let failed = 0;
@@ -490,7 +491,6 @@ function runSealAll(args, deps) {
       );
       return 5;
     }
-    const colophon = structuredClone(EXAMPLE_COLO[kind]);
     const previous = existsSync(outPath) ? previousColophon(outPath) : undefined;
     if (previous?.evidence) {
       let sameContent = false;
@@ -504,19 +504,47 @@ function runSealAll(args, deps) {
       omitted++;
       continue;
     }
+    // Preserve an existing VALID claim on identical bytes and matching
+    // composition (unless --force) so CI build-key runs never overwrite a
+    // richer --auto / session-provenance colophon over unchanged content.
     if (!force && existsSync(outPath)) {
       try {
         const prev = JSON.parse(readFileSync(outPath, "utf8"));
         if (
           prev?.payload?.subjects?.[0]?.digest?.value === digestHex &&
-          jcs(prev.payload.colophon ?? null) === jcs(colophon) &&
-          prev?.payload?.issuer?.key_id === material.keyId
+          prev?.payload?.colophon?.composition === kind &&
+          (!keysDocForCheck || checkAttestation({ attestation: prev, keysDoc: keysDocForCheck, contentBytes }).ok)
         ) {
           skipped++;
           continue;
         }
       } catch {
         /* re-seal */
+      }
+    }
+    let colophon = structuredClone(EXAMPLE_COLO[kind]);
+    if (auto) {
+      try {
+        const synced = syncProvenance({
+          contentPath: abs,
+          harness: arg(args, "--harness"),
+          transcriptDir: arg(args, "--transcript-dir"),
+          repoRoot: project.repoRoot,
+          cwd: project.repoRoot,
+          generatedAt: nowIso(),
+        });
+        const proposed = proposeColo(synced.l2);
+        // FR-4a: never launder model-edited bytes as human-authored.
+        if (kind === "human-authored" && proposed.composition !== "human-authored") {
+          err(
+            `INVALID: ${rel}: frontmatter declares human-authored, but agent transcripts touched it (${proposed.composition}); update composition honestly before sealing`,
+          );
+          failed++;
+          continue;
+        }
+        colophon = proposed;
+      } catch {
+        // No local transcripts touched this file; fall back to default colophon.
       }
     }
     const uri = arg(args, "--uri") || guessContentUri(project.config, project.repoRoot, abs);

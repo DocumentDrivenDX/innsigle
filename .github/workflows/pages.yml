@@ -6,7 +6,8 @@ on:
   push:
     branches: [main]
     paths-ignore:
-      - '**.md'
+      - 'README.md'
+      - 'CHANGELOG.md'
       - 'LICENSE*'
       - '.github/workflows/ci.yml'
       - '.github/workflows/release.yml'

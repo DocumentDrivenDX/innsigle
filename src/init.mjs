@@ -167,11 +167,13 @@ export function runInit(args, deps) {
   if (contentRoot) config.content_root = contentRoot;
   if (contentGlobs.length) config.content_globs = contentGlobs;
   else if (contentRoot) config.content_globs = [`${contentRoot.replace(/\/+$/, "")}/**/*.md`];
-  if (contentRoot || contentGlobs.length) config.kind_from_frontmatter = true;
-  // The Hugo integration's badge partial reads a `composition:` frontmatter
-  // key by default. Sealing in legacy mode would make the badge and the seal
-  // disagree on the same page, so --hugo opts into the named field.
-  if (args.includes("--hugo")) config.kind_from_frontmatter = { field: "composition" };
+  // Assume unmarked content is model-primary so introducing Innsigle requires
+  // no human signing hassle; pages opt into `composition: mixed` or
+  // `composition: human-authored` explicitly when humans author/edit them.
+  if (contentRoot || contentGlobs.length || args.includes("--hugo")) {
+    config.kind_from_frontmatter = { field: "composition" };
+    config.default_composition = "model-primary";
+  }
   writeConfig(configPath, config);
 
   log(`ok: wrote ${PATHS.config}`);
@@ -307,13 +309,38 @@ If the public host differs, update \`.innsigle/config.json\` \`issuer.key_url\`
 Set \`content_root\` + \`content_globs\` in config (init \`--content-root\`), then:
 
 \`\`\`bash
-innsigle seal --all          # skip up-to-date; composition from frontmatter
-innsigle publish SITE_ROOT   # copies .innsigle/public → SITE_ROOT/.well-known/innsigle
-innsigle verify --all        # CI gate
+innsigle seal --all --role build   # model-primary (default): runs hands-free in CI with INNSIGLE_BUILD_KEY
+innsigle seal --all --role human   # only pages explicitly marked composition: mixed|human-authored
+innsigle publish SITE_ROOT         # copies .innsigle/public → SITE_ROOT/.well-known/innsigle
+innsigle verify --all              # CI gate
 \`\`\`
 
 Hugo: mount \`.innsigle/public\` at \`static/.well-known/innsigle\` and use
 \`integrations/hugo/layouts/_partials/innsigle-colophon.html\`.
+
+## Model-by-default and update hygiene
+
+Innsigle assumes unmarked content is **\`model-primary\`** so introducing it adds
+zero human friction:
+
+- **Model-primary pages (default):** CI re-seals them automatically on push
+  with the build key (\`innsigle seal --all --role build\`). Do **not** ask the
+  operator for 1Password approval on model-generated edits unless they
+  explicitly ask to capture local session provenance (\`--auto\`).
+- **Keeping signed content honest when files change:**
+  - If an agent edits a \`model-primary\` file, leave it \`model-primary\`; CI
+    re-seals it automatically (or run \`innsigle seal --all --auto --role build\`
+    when a build key is available to capture the editing model/harness from
+    local transcripts).
+  - If an agent edits a file marked \`composition: human-authored\`, it is no
+    longer \`human-authored\` (FR-4a). Update its frontmatter \`composition:\` to
+    \`mixed\` or \`model-primary\`, run \`innsigle provenance sync <file>\` to record
+    the change, and note that the human seal (and any \`innsigle review\` mark)
+    is now \`STALE\` for when the operator chooses to re-seal or review.
+  - Existing valid claims on unchanged bytes (including richer \`--auto\`
+    colophons) are preserved by \`innsigle seal --all\` unless \`--force\` is passed.
+  - Deleting a file cleans up its orphan claim on the next \`innsigle seal --all\`;
+    renaming with \`git mv\` preserves transcript provenance history.
 
 ## Seal one file
 

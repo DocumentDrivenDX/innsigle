@@ -55,7 +55,7 @@ Common (uses .innsigle/ + 1Password + optional ~/.config/innsigle/config.json):
   innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>] [--harness auto|claude-code|antigravity]
                                        # colophon proposed from agent transcripts (Claude Code / Antigravity)
   innsigle seal --stale                # re-seal claims whose content drifted
-  innsigle seal --all [--role human|build]  # human: mixed/human; build: generated
+  innsigle seal --all [--role human|build] [--auto]  # default: model-primary (build); explicit mixed/human (human)
   innsigle endorse --subject-key-id <id>    # human key endorses build key (ADR-004)
   innsigle review <file> | --all | --stale   # human key signs "a human read this" (ADR-005)
                 [--scope full|<id,id>] [--expires 90d] [--reviewer-name N | --anonymous] [--yes]

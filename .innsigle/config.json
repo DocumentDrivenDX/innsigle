@@ -23,7 +23,10 @@
   "content_globs": [
     "docs/website/content/**/*.md"
   ],
-  "kind_from_frontmatter": true,
+  "kind_from_frontmatter": {
+    "field": "composition"
+  },
+  "default_composition": "model-primary",
   "keys": {
     "human": {
       "key_id": "ed25519:15c6242b6ef825413847e221267959c9",

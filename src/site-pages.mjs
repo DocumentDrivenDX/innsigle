@@ -20,14 +20,17 @@ export const COMPOSITIONS = ["model-primary", "human-authored", "mixed"];
 /**
  * Derive a composition from a page's frontmatter.
  *
+ * Unmarked content is assumed `model-primary` by default so introducing
+ * Innsigle does not require human signing or cognitive load unless a page
+ * explicitly claims `mixed` or `human-authored` (or a repo sets a different
+ * `default_composition`).
+ *
  * Two modes:
  *
+ *   - named field (`{ field: "composition" }`, default for new repos): read
+ *     that key and accept any of COMPOSITIONS; fall back when absent.
  *   - legacy (`opts` omitted, a string, or `{}`): `generated: true` means
- *     model-primary, anything else falls back. This is what Helix and
- *     innsigle's own microsite use, so it stays byte-identical.
- *   - named field (`{ field: "composition" }`): read that key and accept any
- *     of COMPOSITIONS. Unlike the boolean, this can say human-authored and
- *     mixed, which the legacy form cannot express at all.
+ *     model-primary, anything else falls back.
  *
  * An unrecognised value returns undefined so the caller can reject it rather
  * than silently sealing the page as something it is not.
@@ -36,9 +39,9 @@ export const COMPOSITIONS = ["model-primary", "human-authored", "mixed"];
  * @param {string | {field?: string, fallback?: string}} [opts] fallback, or options
  * @returns {string | undefined}
  */
-export function kindFromFrontmatter(text, opts = "mixed") {
+export function kindFromFrontmatter(text, opts = "model-primary") {
   const o = typeof opts === "string" ? { fallback: opts } : opts || {};
-  const fallback = o.fallback ?? "mixed";
+  const fallback = o.fallback ?? "model-primary";
   const m = String(text || "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!m) return fallback;
   const fm = m[1];

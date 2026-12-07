@@ -27,6 +27,27 @@ export INNSIGLE_OP_BIN="mac op"        # command to reach the host `op` (split o
 export OP_ACCOUNT=<account>            # or pass --op-account to seal
 ```
 
+## Model-by-default & update hygiene
+
+Innsigle assumes unmarked content is **`model-primary`** so it adds no human
+friction or cognitive load:
+
+- **Do not ask the human to sign `model-primary` edits locally** when the repo
+  has a CI build key (`keys.build` / `INNSIGLE_BUILD_KEY`): CI runs
+  `innsigle seal --all --role build` on push and re-seals changed
+  `model-primary` pages automatically, while preserving any existing valid
+  richer (`--auto`) seals on unchanged files.
+- **When you update an already-signed file:**
+  - Editing a `model-primary` page → keep `model-primary`. Capture the change's
+    provenance with `innsigle provenance sync <file>` (or `innsigle seal --all --auto --role build`
+    if a build key is available), and let CI re-seal on push.
+  - Editing a `human-authored` page → update its frontmatter `composition:`
+    honestly (`mixed` or `model-primary`, never leave `human-authored` on
+    model-edited bytes, FR-4a), sync provenance, and inform the operator that
+    the human seal (and any `innsigle review` mark) is now `STALE`.
+  - Editing a `mixed` page → keep `mixed` (or downgrade to `model-primary` if
+    rewritten by the model) and let the operator know when human re-seal is due.
+
 ## Workflow
 
 1. **Status.** See what needs work:

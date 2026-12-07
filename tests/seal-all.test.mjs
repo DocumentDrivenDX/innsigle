@@ -89,10 +89,12 @@ function setupRepo() {
 }
 
 describe("kindFromFrontmatter + content paths", () => {
-  it("generated: true is model-primary, else mixed", () => {
+  it("assumes model-primary by default unless a fallback or composition is stated", () => {
     assert.equal(kindFromFrontmatter("---\ngenerated: true\n---\n# Hi\n"), "model-primary");
-    assert.equal(kindFromFrontmatter("---\ntitle: Hand\n---\n# Hi\n"), "mixed");
-    assert.equal(kindFromFrontmatter("# no fm\n"), "mixed");
+    assert.equal(kindFromFrontmatter("---\ntitle: Unmarked\n---\n# Hi\n"), "model-primary");
+    assert.equal(kindFromFrontmatter("# no fm\n"), "model-primary");
+    // Explicit legacy fallback still works for repos that opt into mixed
+    assert.equal(kindFromFrontmatter("---\ntitle: Hand\n---\n# Hi\n", "mixed"), "mixed");
   });
 
   it("a named field reads all three compositions", () => {
@@ -118,9 +120,13 @@ describe("kindFromFrontmatter + content paths", () => {
   it("the named field does not disturb the legacy generated: true rule", () => {
     // legacy mode ignores a composition field entirely
     assert.equal(kindFromFrontmatter("---\ncomposition: mixed\ngenerated: true\n---\n"), "model-primary");
-    // named mode ignores generated:
+    // named mode ignores generated: and falls back to model-primary (or explicit fallback)
     assert.equal(
       kindFromFrontmatter("---\ngenerated: true\n---\n", { field: "composition" }),
+      "model-primary",
+    );
+    assert.equal(
+      kindFromFrontmatter("---\ngenerated: true\n---\n", { field: "composition", fallback: "mixed" }),
       "mixed",
     );
   });
@@ -159,16 +165,16 @@ describe("kindFromFrontmatter + content paths", () => {
 });
 
 describe("innsigle seal --all + publish (Helix pattern)", () => {
-  it("seals globs with frontmatter kinds, skips up-to-date, publishes well-known", () => {
+  it("seals globs with model-primary default + explicit frontmatter kinds, skips up-to-date, publishes well-known", () => {
     const { repo, env } = setupRepo();
     mkdirSync(join(repo, "content/why"), { recursive: true });
     writeFileSync(
       join(repo, "content/why/index.md"),
-      "---\ntitle: Why\n---\n# Why\nHand mixed.\n",
+      "---\ntitle: Why\ncomposition: mixed\n---\n# Why\nHand mixed.\n",
     );
     writeFileSync(
       join(repo, "content/ref.md"),
-      "---\ntitle: Ref\ngenerated: true\n---\n# Ref\nGenerated.\n",
+      "---\ntitle: Ref\n---\n# Ref\nUnmarked defaults to model-primary.\n",
     );
     writeFileSync(join(repo, "other.md"), "# not in glob\n");
 
@@ -281,13 +287,13 @@ describe("innsigle seal --all + publish (Helix pattern)", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("human key endorses build key; generated claims use the build key_id", () => {
+  it("human key endorses build key; unmarked model-primary claims use the build key_id", () => {
     const { repo, env, buildId } = setupRepo();
     mkdirSync(join(repo, "content"), { recursive: true });
-    writeFileSync(join(repo, "content/a.md"), "---\ntitle: A\n---\n# A\n");
+    writeFileSync(join(repo, "content/a.md"), "---\ntitle: A\ncomposition: mixed\n---\n# A\n");
     writeFileSync(
       join(repo, "content/g.md"),
-      "---\ntitle: G\ngenerated: true\n---\n# G\n",
+      "---\ntitle: G\n---\n# G\n",
     );
     let r = run(
       ["endorse", "--subject-key-id", buildId, "--purpose", "build-signing"],
@@ -313,6 +319,76 @@ describe("innsigle seal --all + publish (Helix pattern)", () => {
     assert.equal(gen.payload.issuer.key_id, buildId);
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr + r.stdout);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("seal --all preserves a valid richer --auto seal on unchanged bytes and uses --auto on updates", () => {
+    const { repo, env } = setupRepo();
+    mkdirSync(join(repo, "content"), { recursive: true });
+    const page = join(repo, "content/guide.md");
+    writeFileSync(page, "---\ntitle: Guide\n---\n# Guide v1\n");
+    const tdir = join(repo, "agy-brain");
+    const logs = join(tdir, "sess-1", ".system_generated", "logs");
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(
+      join(logs, "transcript_full.jsonl"),
+      [
+        JSON.stringify({
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          created_at: "2026-12-07T17:00:00Z",
+          content: "<USER_REQUEST>Write the guide</USER_REQUEST>",
+        }),
+        JSON.stringify({
+          step_index: 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          created_at: "2026-12-07T17:00:05Z",
+          model: "gemini-4-neon-high",
+          tool_calls: [
+            {
+              name: "write_file",
+              args: {
+                Path: JSON.stringify(page),
+                Content: JSON.stringify("---\ntitle: Guide\n---\n# Guide v1\n"),
+              },
+            },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+
+    // Bulk --auto captures the real editing model from transcripts without human prompts
+    let r = run(["seal", "--all", "--auto", "--role", "build", "--transcript-dir", tdir], {
+      cwd: repo,
+      env,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const claimPath = join(repo, ".innsigle/public/claims/guide-md.attestation.json");
+    let claim = JSON.parse(readFileSync(claimPath, "utf8"));
+    assert.equal(claim.payload.colophon.composition, "model-primary");
+    assert.ok(
+      claim.payload.colophon.ingredients.some((i) => i.name === "gemini-4-neon-high"),
+      "captured real model from transcript",
+    );
+
+    // Subsequent CI `seal --all --role build` (no --auto) on unchanged bytes preserves the richer colophon
+    r = run(["seal", "--all", "--role", "build"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /0 sealed, 1 up to date/);
+    claim = JSON.parse(readFileSync(claimPath, "utf8"));
+    assert.ok(
+      claim.payload.colophon.ingredients.some((i) => i.name === "gemini-4-neon-high"),
+      "richer colophon preserved on unchanged bytes",
+    );
+
+    // FR-4a: --auto refuses to seal a model-edited page that claims human-authored
+    writeFileSync(page, "---\ntitle: Guide\ncomposition: human-authored\n---\n# Guide v2\n");
+    r = run(["seal", "--all", "--auto", "--transcript-dir", tdir], { cwd: repo, env });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /frontmatter declares human-authored/);
+
     rmSync(repo, { recursive: true, force: true });
   });
 });

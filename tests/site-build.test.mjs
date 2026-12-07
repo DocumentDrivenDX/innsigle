@@ -5,6 +5,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { BRAND } from "../scripts/brand-lines.mjs";
+import { kindFromFrontmatter } from "../src/site-pages.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const site = join(root, "site");
@@ -122,26 +123,43 @@ describe("site build (product-microsite-ia)", () => {
   });
 
   it("every content markdown page is sealed and HTML renders the colophon", (t) => {
-    // Generated pages (`generated: true`) are signed with the build key, which
-    // lives only as a CI secret (ADR-004) — so editing one locally leaves a
-    // STALE claim nobody on a laptop can re-seal. ci.yml already guards its
-    // seal step on the secret; mirror that here instead of failing the whole
-    // suite on a legitimate docs edit.
+    // Model-primary pages are signed with the build key, which lives only as a
+    // CI secret (ADR-004) — so editing or adding one locally leaves a STALE or
+    // UNSEALED claim that CI seals automatically with INNSIGLE_BUILD_KEY.
+    // Human-authored / mixed pages still fail loudly here if STALE or UNSEALED.
     const buildKeyAvailable =
       Boolean(process.env.INNSIGLE_BUILD_KEY) ||
       existsSync(join(root, ".innsigle/keys/build/ed25519.priv.pem"));
+    const cfg = JSON.parse(readFileSync(join(root, ".innsigle/config.json"), "utf8"));
+    const fmField =
+      cfg.kind_from_frontmatter && typeof cfg.kind_from_frontmatter === "object"
+        ? cfg.kind_from_frontmatter.field
+        : undefined;
+    const fallback = cfg.default_composition || "model-primary";
     const r = spawnSync(process.execPath, [join(root, "src/cli.mjs"), "verify", "--all"], {
       cwd: root,
       encoding: "utf8",
     });
-    if (!buildKeyAvailable && /\bSTALE\b/.test(r.stdout)) {
-      const stale = r.stdout
+    if (!buildKeyAvailable && r.status !== 0) {
+      const bad = r.stdout
         .split("\n")
-        .filter((l) => l.startsWith("STALE "))
-        .map((l) => l.split(" ")[1]);
-      const generatedOnly = stale.every((f) => f.includes("/generated/"));
-      if (generatedOnly) {
-        t.skip(`no build key; generated pages awaiting CI re-seal: ${stale.join(", ")}`);
+        .filter((l) => /^(STALE|UNSEALED|INVALID|ORPHAN|AMBIGUOUS) /.test(l));
+      const allBuildOwned =
+        bad.length > 0 &&
+        bad.every((l) => {
+          if (!/^(STALE|UNSEALED) /.test(l)) return false;
+          const rel = l.split(" ")[1];
+          const abs = join(root, rel);
+          if (!existsSync(abs)) return false;
+          return (
+            kindFromFrontmatter(readFileSync(abs, "utf8"), { field: fmField, fallback }) ===
+            "model-primary"
+          );
+        });
+      if (allBuildOwned) {
+        t.skip(
+          `no build key; model-primary pages awaiting CI re-seal: ${bad.map((l) => l.split(" ")[1]).join(", ")}`,
+        );
         return;
       }
     }
