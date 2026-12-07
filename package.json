@@ -9,6 +9,8 @@
   "files": [
     "src/**",
     "README.md",
+    "plugin.json",
+    ".claude-plugin/**",
     "docs/sample/**",
     "tests/vectors/**",
     "integrations/**",

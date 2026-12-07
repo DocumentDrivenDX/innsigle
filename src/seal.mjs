@@ -87,6 +87,7 @@ function positionalContent(args) {
         a === "--op-ref" ||
         a === "--op-account" ||
         a === "--transcript-dir" ||
+        a === "--harness" ||
         a === "--provenance-uri" ||
         a === "--evidence" ||
         a === "--evidence-uri"
@@ -612,8 +613,8 @@ export function runSeal(args, deps) {
     err("Usage: innsigle seal <content-file> [--kind model-primary|human-authored|mixed]");
     err("                              [--colo colo.json] [--uri https://…] [--out att.json]");
     err("                              [--force] [--debug-claim] [--op-account <acct>]");
-    err("       innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>]");
-    err("                                # propose colophon from Claude Code transcripts");
+    err("       innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>] [--harness auto|claude-code|antigravity]");
+    err("                                # propose colophon from agent transcripts (Claude Code / Antigravity)");
     err("       innsigle seal --stale   # re-seal drifted claims");
     err("       innsigle seal --all [--role human|build]  # content_globs; role picks the key");
     err("Requires .innsigle/config.json (innsigle init --onepassword). Key from 1Password.");
@@ -640,6 +641,7 @@ export function runSeal(args, deps) {
     try {
       autoSync = syncProvenance({
         contentPath,
+        harness: arg(args, "--harness"),
         transcriptDir: arg(args, "--transcript-dir"),
         repoRoot: project.repoRoot,
         generatedAt: nowIso(),

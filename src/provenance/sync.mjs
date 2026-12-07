@@ -20,17 +20,24 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../crypto.mjs";
 import { attestationSlug, DIR_NAME, loadProject } from "../config.mjs";
 import { transformTranscriptText } from "./import-claude-code.mjs";
+import {
+  isAntigravityTranscript,
+  transformAntigravityTranscriptText,
+} from "./import-antigravity.mjs";
 import { redactText } from "./redact.mjs";
 import { mergeJournals } from "./journal.mjs";
 import { buildProvenance } from "./build.mjs";
+
+const HARNESSES = new Set(["auto", "claude-code", "antigravity"]);
 
 /**
  * Default Claude Code transcript directory for a working directory:
@@ -47,6 +54,81 @@ export function defaultTranscriptDir(cwd = process.cwd()) {
     "projects",
     resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"),
   );
+}
+
+/**
+ * Default Antigravity brain directories (App 2.0, CLI, IDE).
+ * Each conversation lives at `<brain>/<conversation-id>/.system_generated/logs/`.
+ * @param {string} [home]
+ */
+export function defaultAntigravityDirs(home = homedir()) {
+  return [
+    join(home, ".gemini", "antigravity", "brain"),
+    join(home, ".gemini", "antigravity-cli", "brain"),
+    join(home, ".gemini", "antigravity-ide", "brain"),
+  ];
+}
+
+/**
+ * Find Antigravity transcript files under one or more brain directories (or a
+ * single logs directory). Prefers `transcript_full.jsonl` over
+ * `transcript.jsonl` so tool call content lengths are untruncated.
+ * @param {string[]} dirs
+ * @returns {{ file: string, label: string, harness: "antigravity" }[]}
+ */
+export function findAntigravityTranscripts(dirs) {
+  const out = [];
+  const seen = new Set();
+  const add = (file, label) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    out.push({ file, label, harness: "antigravity" });
+  };
+  for (const dir of dirs) {
+    if (!dir || !existsSync(dir)) continue;
+    // Direct logs dir containing transcript_full.jsonl / transcript.jsonl
+    const directFull = join(dir, "transcript_full.jsonl");
+    const directShort = join(dir, "transcript.jsonl");
+    if (existsSync(directFull)) {
+      add(directFull, basename(dir) + "/transcript_full.jsonl");
+      continue;
+    }
+    if (existsSync(directShort)) {
+      add(directShort, basename(dir) + "/transcript.jsonl");
+      continue;
+    }
+    let entries;
+    try {
+      entries = readdirSync(dir).sort();
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const sub = join(dir, entry);
+      let st;
+      try {
+        st = statSync(sub);
+      } catch {
+        continue;
+      }
+      if (!st.isDirectory()) continue;
+      const logsDir = join(sub, ".system_generated", "logs");
+      const full = join(logsDir, "transcript_full.jsonl");
+      const short = join(logsDir, "transcript.jsonl");
+      if (existsSync(full)) add(full, `${entry}/transcript_full.jsonl`);
+      else if (existsSync(short)) add(short, `${entry}/transcript.jsonl`);
+    }
+  }
+  return out;
+}
+
+/** Fast substring pre-check before JSON-parsing large transcripts. */
+function rawMentionsAnyPath(raw, rel, aliases) {
+  const needles = [rel, ...aliases];
+  for (const n of needles) {
+    if (raw.includes(n) || raw.includes(n.replaceAll("/", "\\\\"))) return true;
+  }
+  return false;
 }
 
 /**
@@ -163,50 +245,135 @@ export function sessionTouchesFile(events, relPath, repoRoot, aliases = []) {
  *
  * @param {object} opts
  * @param {string} opts.contentPath content file the L2 describes
+ * @param {"auto"|"claude-code"|"antigravity"} [opts.harness] which harness(es) to scan (default: "auto")
  * @param {string} [opts.transcriptDir] override the default transcript dir
+ * @param {string[]} [opts.antigravityDirs] override default Antigravity brain dirs (tests)
  * @param {string} [opts.outPath] override .innsigle/provenance/<slug>.l2.json
  * @param {string} [opts.repoRoot] project root (defaults to .innsigle lookup, then cwd)
  * @param {string} [opts.cwd]
  * @param {string} opts.generatedAt ISO timestamp for the L2
  * @returns {{ l2: object, outPath: string, body: string, digestHex: string,
- *             sessions: string[], rel: string }}
+ *             sessions: string[], rel: string, aliases: string[] }}
  */
 export function syncProvenance(opts) {
   const cwd = opts.cwd || process.cwd();
   const repoRoot = opts.repoRoot || loadProject(cwd)?.repoRoot || resolve(cwd);
   const contentPath = opts.contentPath;
+  const harness = opts.harness || "auto";
+  if (!HARNESSES.has(harness)) {
+    throw new Error(`unknown --harness: ${harness} (expected auto, claude-code, or antigravity)`);
+  }
   if (!contentPath || !existsSync(contentPath)) {
     throw new Error(`content missing: ${contentPath}`);
   }
-  const transcriptDir = opts.transcriptDir || defaultTranscriptDir(cwd);
-  if (!existsSync(transcriptDir)) {
-    throw new Error(
-      `no Claude Code transcript dir: ${transcriptDir} (pass --transcript-dir)`,
-    );
+
+  // Collect candidate transcript files: { file, label, harness: "claude-code"|"antigravity"|"auto" }
+  const candidates = [];
+  let explicitDir = opts.transcriptDir || null;
+  let checkedClaudeOnly = false;
+
+  if (explicitDir) {
+    if (!existsSync(explicitDir)) {
+      if (harness === "antigravity") {
+        throw new Error(`no Antigravity transcript dir: ${explicitDir} (pass --transcript-dir)`);
+      }
+      throw new Error(`no Claude Code transcript dir: ${explicitDir} (pass --transcript-dir)`);
+    }
+    const agyNested =
+      harness === "claude-code" ? [] : findAntigravityTranscripts([explicitDir]);
+    for (const c of agyNested) candidates.push(c);
+    // Flat *.jsonl files in explicitDir (skip transcript.jsonl if transcript_full.jsonl already added)
+    const flatFiles = readdirSync(explicitDir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .sort();
+    const hasBothDirect =
+      flatFiles.includes("transcript_full.jsonl") && flatFiles.includes("transcript.jsonl");
+    for (const f of flatFiles) {
+      if (hasBothDirect && f === "transcript.jsonl") continue;
+      const full = join(explicitDir, f);
+      if (candidates.some((c) => c.file === full)) continue;
+      candidates.push({
+        file: full,
+        label: f,
+        harness: harness === "antigravity" ? "antigravity" : harness === "claude-code" ? "claude-code" : "auto",
+      });
+    }
+    checkedClaudeOnly = harness === "claude-code" || (harness === "auto" && agyNested.length === 0);
+  } else {
+    const claudeDir = defaultTranscriptDir(cwd);
+    const agyDirs = opts.antigravityDirs || defaultAntigravityDirs();
+    const hasClaudeDir = (harness === "auto" || harness === "claude-code") && existsSync(claudeDir);
+    const existingAgyDirs =
+      harness === "auto" || harness === "antigravity"
+        ? agyDirs.filter((d) => existsSync(d))
+        : [];
+    if (!hasClaudeDir && existingAgyDirs.length === 0) {
+      if (harness === "antigravity") {
+        throw new Error(
+          `no Antigravity transcript dir under ~/.gemini/antigravity*/brain (pass --transcript-dir)`,
+        );
+      }
+      if (harness === "claude-code") {
+        throw new Error(
+          `no Claude Code transcript dir: ${claudeDir} (pass --transcript-dir)`,
+        );
+      }
+      throw new Error(
+        `no Claude Code transcript dir: ${claudeDir} and no Antigravity transcripts found (pass --transcript-dir)`,
+      );
+    }
+    if (hasClaudeDir) {
+      for (const f of readdirSync(claudeDir).filter((x) => x.endsWith(".jsonl")).sort()) {
+        candidates.push({ file: join(claudeDir, f), label: f, harness: "claude-code" });
+      }
+    }
+    for (const c of findAntigravityTranscripts(existingAgyDirs)) candidates.push(c);
+    checkedClaudeOnly = harness === "claude-code";
   }
+
   const rel = contentRelPath(repoRoot, contentPath);
   const aliases = historicalPaths(repoRoot, rel);
 
-  const files = readdirSync(transcriptDir)
-    .filter((f) => f.endsWith(".jsonl"))
-    .sort();
   const lists = [];
   const sessions = [];
-  for (const f of files) {
+  const matchedHarnesses = new Set();
+  for (const cand of candidates) {
+    let raw;
+    try {
+      raw = readFileSync(cand.file, "utf8");
+    } catch {
+      continue;
+    }
+    const kind =
+      cand.harness === "auto"
+        ? isAntigravityTranscript(raw)
+          ? "antigravity"
+          : "claude-code"
+        : cand.harness;
+    if (kind === "antigravity" && !rawMentionsAnyPath(raw, rel, aliases)) continue;
     let events;
     try {
-      events = transformTranscriptText(readFileSync(join(transcriptDir, f), "utf8"));
+      events =
+        kind === "antigravity"
+          ? transformAntigravityTranscriptText(raw, { transcriptPath: cand.file })
+          : transformTranscriptText(raw);
     } catch {
       continue; // unreadable/drifted transcript never blocks the sync
     }
     if (!sessionTouchesFile(events, rel, repoRoot, aliases)) continue;
     lists.push(events);
-    sessions.push(f);
+    sessions.push(cand.label);
+    matchedHarnesses.add(kind);
   }
   if (!lists.length) {
-    throw new Error(
-      `no Claude Code sessions touching ${rel} under ${transcriptDir}`,
-    );
+    const where = explicitDir ? ` under ${explicitDir}` : "";
+    if (harness === "antigravity") {
+      throw new Error(`no Antigravity sessions touching ${rel}${where}`);
+    }
+    if (checkedClaudeOnly) {
+      throw new Error(`no Claude Code sessions touching ${rel}${where}`);
+    }
+    throw new Error(`no agent sessions touching ${rel}${where}`);
   }
 
   // Normalize matching file_write paths (absolute or relative) to the
@@ -219,11 +386,13 @@ export function syncProvenance(opts) {
     ),
   );
   const merged = mergeJournals(normalized);
+  const harnessName =
+    matchedHarnesses.size === 1 ? [...matchedHarnesses][0] : "mixed";
   const l2 = buildProvenance(merged, {
     generatedAt: opts.generatedAt,
     cwd: repoRoot,
-    generator: { name: "innsigle-provenance", version: "0.1.0", uri: null },
-    harness: { name: "claude-code", version: null },
+    generator: { name: "innsigle-provenance", version: "0.2.0", uri: null },
+    harness: { name: harnessName, version: null },
   });
   const outPath =
     opts.outPath ||
@@ -240,7 +409,7 @@ export function syncProvenance(opts) {
 }
 
 /**
- * `innsigle provenance sync <content-file> [--transcript-dir <dir>] [--out <l2.json>]`
+ * `innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity] [--transcript-dir <dir>] [--out <l2.json>]`
  * @param {string[]} args argv slice after `sync`
  * @param {object} [deps]
  * @returns {number} exit code
@@ -252,11 +421,13 @@ export function runProvenanceSync(args, deps = {}) {
     deps.nowIso || (() => new Date().toISOString().replace(/\.\d{3}Z$/, "Z"));
 
   let contentPath;
+  let harness;
   let transcriptDir;
   let outPath;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === "--transcript-dir") transcriptDir = args[++i];
+    if (a === "--harness") harness = args[++i];
+    else if (a === "--transcript-dir") transcriptDir = args[++i];
     else if (a === "--out") outPath = args[++i];
     else if (a.startsWith("-")) {
       err(`unknown flag: ${a}`);
@@ -269,20 +440,21 @@ export function runProvenanceSync(args, deps = {}) {
   }
   if (!contentPath) {
     err(
-      "Usage: innsigle provenance sync <content-file> [--transcript-dir <dir>] [--out <l2.json>]",
+      "Usage: innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity] [--transcript-dir <dir>] [--out <l2.json>]",
     );
     return 1;
   }
 
   let res;
   try {
-    res = syncProvenance({ contentPath, transcriptDir, outPath, generatedAt: nowIso() });
+    res = syncProvenance({ contentPath, harness, transcriptDir, outPath, generatedAt: nowIso() });
   } catch (e) {
     err(`INVALID: ${e.message}`);
     return 1;
   }
   log(`ok: synced ${res.sessions.length} session(s) for ${res.rel}`);
   log(`provenance=${res.outPath}`);
+  log(`harness=${res.l2.session.harness.name}`);
   log(`models=${res.l2.models.map((m) => m.name).join(",")}`);
   log(`user_prompts=${res.l2.metrics.user_prompts}`);
   log(`sha256=${res.digestHex}`);

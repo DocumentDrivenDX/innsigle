@@ -39,17 +39,10 @@ innsigle verify --all    # exits nonzero on any non-VALID (CI gate)
 2. **Sync provenance** for the file being sealed:
 
 ```bash
-innsigle provenance sync <content-file> [--transcript-dir <dir>] [--out <l2.json>]
+innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity] [--transcript-dir <dir>] [--out <l2.json>]
 ```
 
-Finds Claude Code transcripts for this repo (default dir:
-`~/.claude/projects/<cwd with every non-alphanumeric character replaced by
-"-">/`, e.g. `/home/erik/Projects/aibadge` → `-home-erik-Projects-aibadge`
-and `/home/erik/my.site` → `-home-erik-my-site`), imports every
-session whose file writes touched the content file, merges them, and writes
-`.innsigle/provenance/<slug>.l2.json`. Re-run after more conversation — the
-provenance accumulates. Summaries and counts only; message bodies never leave
-the transcript (PROV-09).
+Finds agent transcripts for this repo across Claude Code (`~/.claude/projects/<cwd with every non-alphanumeric character replaced by "-">/`, e.g. `/home/erik/Projects/aibadge` → `-home-erik-Projects-aibadge` and `/home/erik/my.site` → `-home-erik-my-site`) and Antigravity (`~/.gemini/antigravity*/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`), imports every session whose file writes touched the content file, merges them, and writes `.innsigle/provenance/<slug>.l2.json`. Re-run after more conversation — the provenance accumulates. Summaries and counts only; message bodies never leave the transcript (PROV-09).
 
 3. **Propose and review the colophon** — never skip this:
 

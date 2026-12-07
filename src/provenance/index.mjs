@@ -9,4 +9,17 @@ export {
   HI_WEIGHTS,
 } from "./human-input.mjs";
 export { cmdProvenanceImport, transformTranscript, transformTranscriptText } from "./import-claude-code.mjs";
-export { defaultTranscriptDir, runProvenanceSync, syncProvenance } from "./sync.mjs";
+export {
+  extractAntigravityUserRequest,
+  inferAntigravitySessionId,
+  isAntigravityTranscript,
+  transformAntigravityTranscript,
+  transformAntigravityTranscriptText,
+} from "./import-antigravity.mjs";
+export {
+  defaultAntigravityDirs,
+  defaultTranscriptDir,
+  findAntigravityTranscripts,
+  runProvenanceSync,
+  syncProvenance,
+} from "./sync.mjs";

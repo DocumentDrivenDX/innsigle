@@ -13,6 +13,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { redactEvents } from "./redact.mjs";
+import { transformAntigravityTranscriptText } from "./import-antigravity.mjs";
 
 export const SUMMARY_MAX = 120;
 
@@ -370,7 +371,7 @@ export function journalToJsonl(events) {
 const EXIT = { ok: 0, usage: 1, badSchema: 5 };
 
 /**
- * `innsigle provenance import claude-code <transcript.jsonl> [--out journal.jsonl]`
+ * `innsigle provenance import claude-code|antigravity <transcript.jsonl> [--out journal.jsonl]`
  * Same calling convention as cmdProvenanceBuild in src/cli.mjs: args is the
  * argv slice after `import`. deps allows test injection.
  */
@@ -382,8 +383,8 @@ export function cmdProvenanceImport(args, deps = {}) {
   const exit = deps.exit || ((code) => process.exit(code));
 
   const harness = args[0];
-  if (harness !== "claude-code") {
-    error("usage: innsigle provenance import claude-code <transcript.jsonl> [--out journal.jsonl]");
+  if (harness !== "claude-code" && harness !== "antigravity") {
+    error("usage: innsigle provenance import claude-code|antigravity <transcript.jsonl> [--out journal.jsonl]");
     return exit(EXIT.usage);
   }
   const transcriptPath = args[1];
@@ -407,7 +408,10 @@ export function cmdProvenanceImport(args, deps = {}) {
     error(`INVALID: cannot read transcript: ${e.message}`);
     return exit(EXIT.badSchema);
   }
-  const events = transformTranscriptText(text, { sessionId });
+  const events =
+    harness === "antigravity"
+      ? transformAntigravityTranscriptText(text, { sessionId, transcriptPath })
+      : transformTranscriptText(text, { sessionId });
   const body = journalToJsonl(events);
   if (out) {
     write(out, body);

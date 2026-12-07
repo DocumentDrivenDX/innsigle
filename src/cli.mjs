@@ -52,8 +52,8 @@ Common (uses .innsigle/ + 1Password + optional ~/.config/innsigle/config.json):
   innsigle init --onepassword --site-url https://example.com
   innsigle seal <content-file> [--kind model-primary|human-authored|mixed]
                 [--force] [--debug-claim] [--op-account <account>]
-  innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>]
-                                       # colophon proposed from Claude Code transcripts
+  innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>] [--harness auto|claude-code|antigravity]
+                                       # colophon proposed from agent transcripts (Claude Code / Antigravity)
   innsigle seal --stale                # re-seal claims whose content drifted
   innsigle seal --all [--role human|build]  # human: mixed/human; build: generated
   innsigle endorse --subject-key-id <id>    # human key endorses build key (ADR-004)
@@ -84,8 +84,8 @@ Low-level:
                                        # --human-input: include a valid example of the optional
                                        # declared human_input measure (method hi1, CONTRACT-001 v1.1)
   innsigle provenance build|propose-colo …
-  innsigle provenance import claude-code <transcript.jsonl> [--out journal.jsonl]
-  innsigle provenance sync <content-file> [--transcript-dir <dir>] [--out <l2.json>]
+  innsigle provenance import claude-code|antigravity <transcript.jsonl> [--out journal.jsonl]
+  innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity] [--transcript-dir <dir>] [--out <l2.json>]
   innsigle profile init --id <slug> --name <name> [--out-dir DIR]
   innsigle profile add --title <title> --kind mixed|human-authored|model-primary [--url URL] [--model NAME]
   innsigle profile render|footer|bio|validate|claim …
