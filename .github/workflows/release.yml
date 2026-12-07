@@ -54,3 +54,60 @@ jobs:
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  publish-plugin:
+    # Mirrors plugins/innsigle into DocumentDrivenDX/plugins when the
+    # marketplace GitHub App variable/secret are configured on this repo.
+    if: vars.PLUGINS_APP_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout innsigle
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Mint marketplace token
+        uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          client-id: ${{ vars.PLUGINS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PLUGINS_APP_PRIVATE_KEY }}
+          owner: DocumentDrivenDX
+          repositories: plugins
+          permission-contents: write
+
+      - name: Checkout DocumentDrivenDX/plugins
+        uses: actions/checkout@v4
+        with:
+          repository: DocumentDrivenDX/plugins
+          token: ${{ steps.app.outputs.token }}
+          path: .marketplace
+
+      - name: Copy plugin tree
+        run: node scripts/publish-plugin.mjs "$GITHUB_WORKSPACE/.marketplace"
+
+      - name: Commit and push
+        working-directory: .marketplace
+        run: |
+          git add --all --force plugins/innsigle
+          if git diff --cached --quiet; then
+            echo "This version is already published."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Publish innsigle ${GITHUB_REF_NAME#v}" \
+              -m "Built from $GITHUB_REPOSITORY@$GITHUB_SHA"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            git pull --rebase origin main
+          done
+          echo "::error::The marketplace did not accept the push."
+          exit 1

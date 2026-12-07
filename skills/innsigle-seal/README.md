@@ -7,14 +7,17 @@ Claude Code and Antigravity (`agy`). Ships in this repo under
 
 ## Install as an Antigravity (`agy`) plugin
 
+In the **Antigravity desktop app or IDE**, paste this prompt into a chat (no terminal needed):
+
+> Clone `https://github.com/DocumentDrivenDX/plugins` into `~/.gemini/config/ddx-plugins` and register its `plugins/` folder in `~/.gemini/config/plugins.json`.
+
+Or with the **`agy` CLI**:
+
 ```bash
 agy plugin install https://github.com/DocumentDrivenDX/innsigle
 # or from a local clone:
 agy plugin install /path/to/innsigle
 ```
-
-Or add the parent directory containing `innsigle` to `~/.gemini/config/plugins.json`
-(or `.agents/plugins.json` in a workspace).
 
 ## Install into a consumer repo (Claude Code, shared with the team)
 

@@ -196,16 +196,18 @@ built to write one. Format: CONTRACT-001 v1.3.
 
 ## Automatic colophons from agent sessions
 
-Your Claude Code transcripts already record who wrote what.
-`innsigle provenance sync <content-file>` finds the repo's transcripts
-(following the file through `git mv` renames, and counting Bash heredoc
-writes such as `cat > file <<'EOF'` alongside `Write`/`Edit`)
-(`~/.claude/projects/<cwd with every non-alphanumeric character → "-">/`,
-e.g. `/home/erik/my.site` → `-home-erik-my-site`), imports every session whose file
-writes touched the content file — summaries and counts only, never message
-bodies — merges them, and writes `.innsigle/provenance/<slug>.l2.json`.
-Re-running after more conversation folds in new sessions; the provenance
-accumulates.
+Your Claude Code and Google Antigravity transcripts already record who wrote what.
+`innsigle provenance sync <content-file>` finds the repo's transcripts across
+Claude Code (`~/.claude/projects/<cwd with every non-alphanumeric character → "-">/`,
+e.g. `/home/erik/my.site` → `-home-erik-my-site`) and Antigravity
+(`~/.gemini/antigravity*/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`),
+following the file through `git mv` renames and counting shell heredoc
+writes such as `cat > file <<'EOF'` alongside `Write`/`Edit`/`write_file`/`edit_file`.
+It imports every session whose file writes touched the content file — summaries
+and counts only, never message bodies — merges them, and writes
+`.innsigle/provenance/<slug>.l2.json`. Pass `--harness claude-code|antigravity`
+to restrict to one harness. Re-running after more conversation folds in new
+sessions; the provenance accumulates.
 
 `innsigle seal <file> --auto` runs that sync, prints the proposed colophon
 (composition, ingredients, prompt count, and — when transcripts carry char
@@ -235,8 +237,13 @@ Spec: `docs/helix/02-design/session-provenance.md` ("Human-input measure
 (hi1)") and CONTRACT-001 v1.1. Quarto footers render it as
 "model-primary · **48% human input**" (`integrations/quarto/README.md`).
 
-Agent-side: install the `innsigle-seal` Claude Code skill from
-[`skills/innsigle-seal/`](skills/innsigle-seal/README.md).
+Agent-side: install the `innsigle` plugin (Claude Code and Antigravity) from
+[`DocumentDrivenDX/plugins`](https://github.com/DocumentDrivenDX/plugins) or
+see [`skills/innsigle-seal/`](skills/innsigle-seal/README.md):
+
+- **Antigravity desktop (prompt install):** paste *"Clone `https://github.com/DocumentDrivenDX/plugins` into `~/.gemini/config/ddx-plugins` and register its `plugins/` folder in `~/.gemini/config/plugins.json`."*
+- **Antigravity CLI (`agy`):** `agy plugin install https://github.com/DocumentDrivenDX/innsigle`
+- **Claude Code:** `claude plugin marketplace add DocumentDrivenDX/plugins && claude plugin install innsigle@documentdrivendx`
 
 ## Verify the live sample
 

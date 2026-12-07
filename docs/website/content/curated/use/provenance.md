@@ -33,6 +33,18 @@ You review · optionally publish the record · sign claim to content bytes
 
 Signing stays a separate, deliberate step. Auto-sign is out of scope.
 
+## Automatic sync (Claude Code & Antigravity)
+
+When you work in **Claude Code** or **Google Antigravity**, you do not need to write a manual journal. `innsigle provenance sync <file>` (and `innsigle seal <file> --auto`) reads your local transcripts across both harnesses, keeps only counts and redacted paths, and proposes a colophon for your review:
+
+```bash
+innsigle provenance sync docs/post.md
+innsigle seal docs/post.md --auto --save-colo   # inspect/edit colo.json before sealing
+innsigle seal docs/post.md --auto               # confirm and seal
+```
+
+Use `--harness claude-code` or `--harness antigravity` to restrict discovery to one harness. When sessions from both touch the same file, `sync` merges them into one L2 record.
+
 ## Human-input percent
 
 When journal events carry char evidence (`user_prompt.chars`,

@@ -2,7 +2,7 @@
   "payload": {
     "innsigle": "1",
     "type": "https://innsigle.dev/claim/colophon/v1",
-    "issued_at": "2026-09-30T20:46:37Z",
+    "issued_at": "2026-12-07T21:55:54Z",
     "issuer": {
       "id": "innsigle",
       "name": "Innsigle",
@@ -14,31 +14,123 @@
         "uri": "https://documentdrivendx.github.io/innsigle/use/provenance/",
         "digest": {
           "alg": "sha256",
-          "value": "9d25b2d5cbe00285225d7f636be60f4df588554ce77a2c6e6a57b45937915767"
+          "value": "62f6a900afaf0b1f47fb7fbe37804538b8daba71b35d29234f14ac4c9f9947f7"
         }
       }
     ],
     "colophon": {
       "schema_version": "1",
-      "composition": "mixed",
+      "composition": "model-primary",
       "ingredients": [
         {
-          "kind": "human",
-          "name": "operator",
-          "role": "outline"
-        },
-        {
           "kind": "model",
-          "name": "Claude",
-          "role": "expand"
+          "name": "gemini-4-neon-high",
+          "role": "primary"
+        },
+        {
+          "kind": "tool",
+          "name": "agy-customizations",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "plugin",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "antigravity_guide",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "stemma",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "innsigle-seal",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "innsigle-session",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "migrate-agent-settings",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "self",
+          "role": "skill"
+        },
+        {
+          "kind": "tool",
+          "name": "update_focus",
+          "role": "tool"
+        },
+        {
+          "kind": "tool",
+          "name": "run_command",
+          "role": "tool"
+        },
+        {
+          "kind": "tool",
+          "name": "read_file",
+          "role": "tool"
+        },
+        {
+          "kind": "tool",
+          "name": "search_web",
+          "role": "tool"
+        },
+        {
+          "kind": "tool",
+          "name": "update_steps",
+          "role": "tool"
+        },
+        {
+          "kind": "tool",
+          "name": "manage_task",
+          "role": "tool"
         },
         {
           "kind": "human",
           "name": "operator",
-          "role": "final-edit"
+          "role": "prompter"
         }
       ],
-      "notes": null
+      "notes": "session metrics: user_prompts=12; assistant_turns=107",
+      "human_input": {
+        "method": "hi1",
+        "basis": "session-journal",
+        "percent": 60,
+        "weights": {
+          "direction": 25,
+          "contribution": 40,
+          "review": 35
+        },
+        "direction": {
+          "percent": 100,
+          "user_prompts": 12,
+          "model_write_bursts": 1
+        },
+        "contribution": {
+          "percent": 0,
+          "human_chars": 0,
+          "model_chars": 280,
+          "human_write_events": 0,
+          "coverage": "full"
+        },
+        "review": {
+          "percent": 100,
+          "post_output_prompts": 7,
+          "review_events": 0
+        }
+      }
     }
   },
   "payload_encoding": "json",
@@ -46,8 +138,8 @@
     {
       "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
       "alg": "ed25519",
-      "sig": "x7CW3rJHeG5j6oLgYVVwMYdUV-QLKN6i4jk7oMSVZBtxFM5i04KhAEvrtMLLPjEVpK6LBTgO9yIgnKFVdBI2BQ",
-      "signed_at": "2026-09-30T20:46:37Z"
+      "sig": "ZdDhajSWcQsRgbWORmtTIuMAanJR5C3_AiNNf4yl3OjCRAb6_KMuwOCcbkpxiSfgbuiQSHR4OyMfFBf8JOHpDQ",
+      "signed_at": "2026-12-07T21:55:54Z"
     }
   ]
 }

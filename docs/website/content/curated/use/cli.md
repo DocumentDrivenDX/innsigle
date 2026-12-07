@@ -47,6 +47,27 @@ node src/cli.mjs
 
 Running with no arguments prints the command list (exit code 1).
 
+### Agent plugin (Claude Code & Antigravity)
+
+Install the `innsigle` plugin (`innsigle-seal` and `innsigle-session` skills) from the [DocumentDrivenDX plugin catalog](https://github.com/DocumentDrivenDX/plugins).
+
+In **Google Antigravity** (desktop app or IDE), paste this prompt into a chat to install without using a terminal:
+
+> Clone `https://github.com/DocumentDrivenDX/plugins` into `~/.gemini/config/ddx-plugins` and register its `plugins/` folder in `~/.gemini/config/plugins.json`.
+
+With the `agy` CLI, you can install directly from GitHub:
+
+```bash
+agy plugin install https://github.com/DocumentDrivenDX/innsigle
+```
+
+In **Claude Code**:
+
+```bash
+claude plugin marketplace add DocumentDrivenDX/plugins
+claude plugin install innsigle@documentdrivendx
+```
+
 ## Init a repo (1Password house key)
 
 One-time setup. Needs `op` signed in. Writes only under **`.innsigle/`** — no
@@ -147,6 +168,8 @@ Expect: `VALID`.
 | `innsigle profile init` / `add` / `render` | Maker page and plain (unsigned) seals; no keys |
 | `innsigle provenance build …` | Journal → detailed session provenance |
 | `innsigle provenance propose-colo …` | Session record → draft colophon |
+| `innsigle provenance import claude-code\|antigravity <jsonl>` | Raw agent transcript → journal v1 (counts/paths only) |
+| `innsigle provenance sync <file> [--harness auto\|claude-code\|antigravity]` | Sync Claude Code and Antigravity sessions touching `<file>` |
 
 ## Next
 
