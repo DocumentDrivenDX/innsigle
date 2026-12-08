@@ -45,11 +45,11 @@ check whether the article is true.
 What we claim: the published sample verifies under its live claim and keys.
 
 ```bash
-npm install github:DocumentDrivenDX/innsigle
+bun add github:DocumentDrivenDX/innsigle
 curl -sL -o page.html https://documentdrivendx.github.io/innsigle/sample/
 curl -sL -o att.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/claims/index.attestation.json
 curl -sL -o keys.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/keys.json
-npx innsigle verify --attestation att.json --content page.html --keys keys.json
+bunx innsigle verify --attestation att.json --content page.html --keys keys.json
 ```
 
 Expect: `VALID`. Same recipe on [CLI](../use/cli/).

@@ -153,7 +153,7 @@ issuer `key_url`. Verification checks the seal, not whether the prose is true.
 ## Reproduce
 
 ```bash
-npm run test:provenance-driver
+bun run test:provenance-driver
 ```
 
 ### Check it

@@ -2,7 +2,7 @@
   "payload": {
     "innsigle": "1",
     "type": "https://innsigle.dev/claim/colophon/v1",
-    "issued_at": "2026-12-07T21:55:53Z",
+    "issued_at": "2026-12-08T05:39:24Z",
     "issuer": {
       "id": "innsigle",
       "name": "Innsigle",
@@ -14,7 +14,7 @@
         "uri": "https://documentdrivendx.github.io/innsigle/use/cli/",
         "digest": {
           "alg": "sha256",
-          "value": "2c1859eec403348665bfe53cff2734ae5f982f01c0b210f6bf436b808615459c"
+          "value": "52a3cd4e4b459a827bb8679b2a1ddbc1f54bd225a4454a54c0225871f430bc2b"
         }
       }
     ],
@@ -138,8 +138,8 @@
     {
       "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
       "alg": "ed25519",
-      "sig": "BVltBaCbIHlUa_fq0innLWpTR2OjsBulWpar1HEI8K8YxcscH8UcKWyUmqilm3yPul5XmZUrqE-FA8f6Qf8cDg",
-      "signed_at": "2026-12-07T21:55:53Z"
+      "sig": "qil3-_kVZEW0mIn_3QLmSR4xbfKqbJrMdq8U1bTP4yd453EgkPn8f-1cv3XVVN71E1sa62K-d1ksJVXM1ONbAQ",
+      "signed_at": "2026-12-08T05:39:24Z"
     }
   ]
 }

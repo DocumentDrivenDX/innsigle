@@ -10,8 +10,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$ROOT/node_modules/.bin:$PATH"
 
 WORK="${INNSIGLE_HUGO_DEMO_DIR:-/tmp/innsigle-hugo-demo}"
-CLI=(node "$ROOT/src/cli.mjs")
-WORKFLOW=(node "$ROOT/scripts/hugo-innsigle-workflow.mjs")
+CLI=(bun "$ROOT/src/cli.mjs")
+WORKFLOW=(bun "$ROOT/scripts/hugo-innsigle-workflow.mjs")
 
 pace() {
   local sec="${1:-1.2}"
@@ -71,8 +71,8 @@ ls -la "$WORK/.innsigle/public/"
 pace 2.0
 echo
 narrate "Issuer fingerprint and publish copy rule from config:"
-echo "\$ node -e '…print key_id and publish.copy…'"
-node -e "
+echo "\$ bun -e '…print key_id and publish.copy…'"
+bun -e "
 const c=require('$WORK/.innsigle/config.json');
 console.log('  key_id:     ', c.issuer.key_id);
 console.log('  key_url:    ', c.issuer.key_url);

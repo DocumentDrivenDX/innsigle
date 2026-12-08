@@ -13,14 +13,14 @@ you have stable file bytes, **install** the CLI, **see** a signed sample, and
 
 ## 1. Install
 
-Node 20+. Not on the public npm registry yet.
+Bun 1.2+. Not on the public npm registry yet.
 
 ```bash
-npm install github:DocumentDrivenDX/innsigle
-npx innsigle
+bun add github:DocumentDrivenDX/innsigle
+bunx innsigle
 ```
 
-Or clone and `npm install -g .` / `node src/cli.mjs`. Details: [CLI](cli/).
+Or clone and `bun install -g .` / `bun src/cli.mjs`. Details: [CLI](cli/).
 
 ## 2. See a real seal
 

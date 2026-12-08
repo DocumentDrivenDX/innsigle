@@ -11,10 +11,10 @@
 ## Commands
 
 ```bash
-npm run site:publish      # docs/helix → content/generated
-npm run site:build        # publish + render HTML → site/ (SITE_BASE=/innsigle)
-npm run site:build:local  # SITE_BASE= for file:// or localhost root
-npm run test:e2e          # Playwright against local site/
+bun run site:publish      # docs/helix → content/generated
+bun run site:build        # publish + render HTML → site/ (SITE_BASE=/innsigle)
+bun run site:build:local  # SITE_BASE= for file:// or localhost root
+bun run test:e2e          # Playwright against local site/
 ```
 
 ## Deploy (GitHub Actions)

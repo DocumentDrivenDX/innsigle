@@ -29,19 +29,19 @@ not principles, requirements, ADRs, test plans, or implementation tasks.
 | `typescript-bun` | library (shipped-default) | `area:cli`, `area:web` | Language/runtime slot for tooling | Prefer TypeScript + Bun for CLI and any app code unless an ADR overrides |
 | `testing` | library | `area:cli`, `area:web`, `area:crypto` | Assertions and verify paths must be falsifiable | Unit tests for hash/sign/verify; fixture colophons; golden claim payloads |
 | `verification` | library | `area:cli`, `area:web` | Claims-vs-reality for product integrity | No phantom “we verify AI content” claims; demos exercise real sign→verify |
-| `product-microsite-ia` | library | `area:web`, `area:brand` | Brand site for evaluate/start/operate readers; generated reference from HELIX docs | Curated copy in `docs/website/content/curated/`; generate artifacts/glossary from `docs/helix/` via `npm run site:build`; nav by reader mode (ADR-002); `site/` is build output only |
+| `product-microsite-ia` | library | `area:web`, `area:brand` | Brand site for evaluate/start/operate readers; generated reference from HELIX docs | Curated copy in `docs/website/content/curated/`; generate artifacts/glossary from `docs/helix/` via `bun run site:build`; nav by reader mode (ADR-002); `site/` is build output only |
 | `a11y-wcag-aa` | library | `area:web`, `area:brand` | Seal and verify UI must be readable beyond color | Text labels for composition states; contrast; keyboard access on verify views |
 
 ## Slot resolutions
 
 | Slot | Filler | Source |
 |------|--------|--------|
-| `language-runtime` | `typescript-bun` intended; **v0 CLI is Node ESM (`.mjs`)** until Bun is available in CI | assumption / interim |
+| `language-runtime` | Bun 1.4, JavaScript ESM (`.mjs`) | 0.8.0. HELIX default was TypeScript + Bun; the CLI stays JavaScript and runs on Bun |
 | `frontend-framework` | deferred / static-first | assumption — brand site may be static or light framework; lock in ADR when site builds |
 | `e2e-framework` | `e2e-playwright` | shipped-default — `e2e/*.spec.ts` against static microsite |
 | `auth-provider` | none in v1 | assumption — no multi-tenant accounts; keys + public discovery only |
 | `datastore` | none required in v1 | assumption — claims travel with content or sidecar; no central claim DB required for P0 |
-| `deploy-target` | static host + npm/CLI distribute | assumption — lock when packaging |
+| `deploy-target` | static host; CLI published to the npm registry with `bun publish` | 0.8.0 |
 | `architecture-style` | modular library + CLI + assets | assumption — not a multi-service backend |
 
 ## Project Overrides

@@ -1,0 +1,53 @@
+{
+  "payload": {
+    "innsigle": "1",
+    "type": "https://innsigle.dev/claim/colophon/v1",
+    "issued_at": "2026-12-08T05:39:54Z",
+    "issuer": {
+      "id": "innsigle",
+      "name": "Innsigle",
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
+      "key_url": "https://documentdrivendx.github.io/innsigle/.well-known/innsigle/keys.json"
+    },
+    "subjects": [
+      {
+        "uri": "https://documentdrivendx.github.io/innsigle/reference/artifacts/adrs/adr-005-review-and-derivation-claims/",
+        "digest": {
+          "alg": "sha256",
+          "value": "08741705fe111e757c2f57c8827540ecd1945e00b53cf3729fd253dbe6eb8b77"
+        }
+      }
+    ],
+    "colophon": {
+      "schema_version": "1",
+      "composition": "model-primary",
+      "ingredients": [
+        {
+          "kind": "model",
+          "name": "Claude",
+          "role": "draft"
+        },
+        {
+          "kind": "tool",
+          "name": "sloptimizer",
+          "role": "rewrite"
+        },
+        {
+          "kind": "human",
+          "name": "operator",
+          "role": "structure-edit"
+        }
+      ],
+      "notes": null
+    }
+  },
+  "payload_encoding": "json",
+  "signatures": [
+    {
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
+      "alg": "ed25519",
+      "sig": "AgXbC9Ssw6Cc-3WQI825jG5hdGf2NQpG5HV1GBBnEpwmM9WXN3vcRu2mRqSEWvyqzpdU4ohn3-GmCxKPTlyvCw",
+      "signed_at": "2026-12-08T05:39:54Z"
+    }
+  ]
+}

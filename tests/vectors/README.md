@@ -17,7 +17,7 @@ Fixed fixtures for independent verify implementations.
 ## Verify without regenerating
 
 ```bash
-node src/cli.mjs verify \
+bun src/cli.mjs verify \
   --attestation tests/vectors/attestation.json \
   --content tests/vectors/content/sample.html \
   --keys tests/vectors/keys.json
@@ -27,8 +27,8 @@ node src/cli.mjs verify \
 ## Regenerate (only when crypto/schema changes)
 
 ```bash
-node scripts/generate-vectors.mjs
-npm test
+bun scripts/generate-vectors.mjs
+bun test
 ```
 
 The private key is intentionally committed for reproducible signatures. Do not

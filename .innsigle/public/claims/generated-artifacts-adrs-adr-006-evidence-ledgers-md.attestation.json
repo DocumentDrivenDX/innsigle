@@ -1,0 +1,53 @@
+{
+  "payload": {
+    "innsigle": "1",
+    "type": "https://innsigle.dev/claim/colophon/v1",
+    "issued_at": "2026-12-08T05:39:55Z",
+    "issuer": {
+      "id": "innsigle",
+      "name": "Innsigle",
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
+      "key_url": "https://documentdrivendx.github.io/innsigle/.well-known/innsigle/keys.json"
+    },
+    "subjects": [
+      {
+        "uri": "https://documentdrivendx.github.io/innsigle/reference/artifacts/adrs/adr-006-evidence-ledgers/",
+        "digest": {
+          "alg": "sha256",
+          "value": "645760dbf00e25d0aff23347f6c070f9c20fd245091874644d11f5d7cf605d2d"
+        }
+      }
+    ],
+    "colophon": {
+      "schema_version": "1",
+      "composition": "model-primary",
+      "ingredients": [
+        {
+          "kind": "model",
+          "name": "Claude",
+          "role": "draft"
+        },
+        {
+          "kind": "tool",
+          "name": "sloptimizer",
+          "role": "rewrite"
+        },
+        {
+          "kind": "human",
+          "name": "operator",
+          "role": "structure-edit"
+        }
+      ],
+      "notes": null
+    }
+  },
+  "payload_encoding": "json",
+  "signatures": [
+    {
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
+      "alg": "ed25519",
+      "sig": "zNF9mktgPfvUsjklHxcmsja9PPqawdbmw9K65Gjxk6083KVQzhFXFmjxbEM0EfzvH_cehZdQ6Ah7iiN3FugECQ",
+      "signed_at": "2026-12-08T05:39:55Z"
+    }
+  ]
+}

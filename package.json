@@ -1,6 +1,6 @@
 {
   "name": "innsigle",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "The maker's seal for published work \u2014 content provenance CLI (claim, sign, verify).",
   "type": "module",
   "bin": {
@@ -24,27 +24,28 @@
   "bugs": {
     "url": "https://github.com/DocumentDrivenDX/innsigle/issues"
   },
+  "packageManager": "bun@1.4.5",
   "engines": {
-    "node": ">=20"
+    "bun": ">=1.2.0"
   },
   "scripts": {
-    "innsigle": "node src/cli.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "innsigle": "bun src/cli.mjs",
+    "test": "bun test --timeout 120000",
     "test:e2e": "playwright test",
     "test:e2e:update": "CI=true playwright test --update-snapshots",
     "test:agent": "bash scripts/agent-check.sh",
     "test:agent:update": "bash scripts/agent-check.sh --update-snapshots",
-    "test:hugo": "node --test tests/hugo-workflow.test.mjs",
-    "test:provenance-driver": "node scripts/agent-provenance-driver.mjs",
-    "test:provenance-driver:live": "INNSIGLE_LIVE_AGENTS=1 node scripts/agent-provenance-driver.mjs --live",
+    "test:hugo": "bun test --timeout 120000 tests/hugo-workflow.test.mjs",
+    "test:provenance-driver": "bun scripts/agent-provenance-driver.mjs",
+    "test:provenance-driver:live": "INNSIGLE_LIVE_AGENTS=1 bun scripts/agent-provenance-driver.mjs --live",
     "demo:hugo": "bash scripts/demo-hugo-innsigle.sh",
     "record:hugo-walkthrough": "bash scripts/record-hugo-walkthrough.sh",
-    "vectors": "node scripts/generate-vectors.mjs",
-    "site:publish": "node scripts/publish-artifacts.mjs",
-    "site:build": "node scripts/build-site.mjs",
-    "site:build:local": "SITE_BASE= node scripts/build-site.mjs",
-    "seal": "node src/cli.mjs seal --all",
-    "verify:site": "node src/cli.mjs verify --all"
+    "vectors": "bun scripts/generate-vectors.mjs",
+    "site:publish": "bun scripts/publish-artifacts.mjs",
+    "site:build": "bun scripts/build-site.mjs",
+    "site:build:local": "SITE_BASE= bun scripts/build-site.mjs",
+    "seal": "bun src/cli.mjs seal --all",
+    "verify:site": "bun src/cli.mjs verify --all"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",

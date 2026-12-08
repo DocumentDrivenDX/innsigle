@@ -9,7 +9,7 @@ description: Install and run Innsigle: keygen, claim, sign, verify.
 # CLI
 
 Get a small tool that can **declare how a file was made**, optionally **sign**
-that declaration to the file bytes, and **verify** someone else’s seal. Node 20+.
+that declaration to the file bytes, and **verify** someone else’s seal. Bun 1.2+.
 
 ## Install
 
@@ -18,15 +18,15 @@ Not on the public npm registry yet. Install from GitHub or a clone.
 ### From GitHub
 
 ```bash
-npm install github:DocumentDrivenDX/innsigle
-npx innsigle
+bun add github:DocumentDrivenDX/innsigle
+bunx innsigle
 # or: ./node_modules/.bin/innsigle
 ```
 
 Global (optional):
 
 ```bash
-npm install -g github:DocumentDrivenDX/innsigle
+bun install -g github:DocumentDrivenDX/innsigle
 innsigle
 ```
 
@@ -35,14 +35,14 @@ innsigle
 ```bash
 git clone https://github.com/DocumentDrivenDX/innsigle.git
 cd innsigle
-npm install -g . # or: npm link
+bun install -g . # or: bun link
 innsigle
 ```
 
 Without installing the bin, from the repo root:
 
 ```bash
-node src/cli.mjs
+bun src/cli.mjs
 ```
 
 Running with no arguments prints the command list (exit code 1).
@@ -154,7 +154,7 @@ What we claim: the microsite sample still verifies after install.
 curl -sL -o page.html https://documentdrivendx.github.io/innsigle/sample/
 curl -sL -o att.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/claims/index.attestation.json
 curl -sL -o keys.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/keys.json
-npx innsigle verify --attestation att.json --content page.html --keys keys.json
+bunx innsigle verify --attestation att.json --content page.html --keys keys.json
 ```
 
 Expect: `VALID`.

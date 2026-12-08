@@ -95,7 +95,7 @@ human-authored.
 From a full clone of this repo:
 
 ```bash
-npm run test:provenance-driver
+bun run test:provenance-driver
 ```
 
 ```bash
@@ -106,7 +106,7 @@ innsigle provenance build \
 innsigle provenance propose-colo --provenance l2.json --out colo.json
 ```
 
-(From a clone without install: `node src/cli.mjs …`.)
+(From a clone without install: `bun src/cli.mjs …`.)
 
 ### Check it
 
@@ -114,7 +114,7 @@ What we claim: the fixture driver proposes **model-primary** and lists rewrite
 tools without laundering authorship.
 
 ```bash
-npm run test:provenance-driver
+bun run test:provenance-driver
 # then inspect examples under docs/website/static/examples/provenance/
 # or site/examples/provenance/ after a site build
 ```

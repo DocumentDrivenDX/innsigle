@@ -13,28 +13,28 @@ detector. Not a C2PA replacement — see the site Non-goals page.
 
 ## Install
 
-Requires **Node 20+**. The CLI is not published to the npm registry yet (`private:
-true`); the planned npm name is `innsigle`. Install from this GitHub repo or a
-local clone, or run one-off without installing:
+Requires **Bun 1.2+**. The package name on the npm registry is `innsigle`.
+Until a published version is on the registry, install from this GitHub repo
+or a local clone:
 
 ```bash
-npx --package=github:DocumentDrivenDX/innsigle innsigle
+bunx --package=github:DocumentDrivenDX/innsigle innsigle
 ```
 
 ### From GitHub (recommended for users)
 
 ```bash
 # project-local
-npm install github:DocumentDrivenDX/innsigle
+bun add github:DocumentDrivenDX/innsigle
 
-# then run via npx or the local bin
-npx innsigle
+# then run via bunx or the local bin
+bunx innsigle
 ./node_modules/.bin/innsigle
 ```
 
 ```bash
 # global (optional)
-npm install -g github:DocumentDrivenDX/innsigle
+bun install -g github:DocumentDrivenDX/innsigle
 innsigle
 ```
 
@@ -43,10 +43,10 @@ innsigle
 ```bash
 git clone https://github.com/DocumentDrivenDX/innsigle.git
 cd innsigle
-npm install -g .          # or: npm link
+bun install -g .          # or: bun link
 innsigle
 # without installing the bin:
-node src/cli.mjs
+bun src/cli.mjs
 ```
 
 Check the tool:
@@ -258,7 +258,7 @@ innsigle verify --attestation att.json --content page.html --keys keys.json
 From a clone without install:
 
 ```bash
-node src/cli.mjs verify \
+bun src/cli.mjs verify \
   --attestation docs/sample/.well-known/innsigle/claims/index.attestation.json \
   --content docs/sample/index.html \
   --keys docs/sample/.well-known/innsigle/keys.json
@@ -286,12 +286,12 @@ Content pipeline (HELIX **product-microsite-ia**):
 | Build output | `site/` (CI deploys it) |
 
 ```bash
-npm test                    # unit + install/CLI smoke (+ Hugo workflow if hugo on PATH)
-npm run test:hugo           # Hugo × Innsigle e2e only
-npm run test:agent          # unit + Playwright e2e (set CI=true)
-npm run test:agent:update   # refresh screenshot baselines after UI changes
-npm run record:hugo-walkthrough  # VHS screencast → docs/website/static/captures/
-npm run site:build:local    # build site with BASE=
+bun run test                # unit + install/CLI smoke (+ Hugo workflow if hugo on PATH)
+bun run test:hugo           # Hugo × Innsigle e2e only
+bun run test:agent          # unit + Playwright e2e (set CI=true)
+bun run test:agent:update   # refresh screenshot baselines after UI changes
+bun run record:hugo-walkthrough  # VHS screencast → docs/website/static/captures/
+bun run site:build:local    # build site with BASE=
 git push origin main        # Actions tests + Deploy microsite
 ```
 

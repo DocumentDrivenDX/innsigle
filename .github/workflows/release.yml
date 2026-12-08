@@ -1,6 +1,6 @@
-# npm publish on version tags.
+# Publish to the npm registry on version tags, using Bun.
 # Requires the NPM_TOKEN repo secret (npmjs.com automation token with publish
-# rights). Provenance attestation comes from the GitHub OIDC token.
+# rights).
 name: Release to npm
 
 on:
@@ -10,7 +10,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write # npm --provenance
+  id-token: write
 
 jobs:
   publish:
@@ -20,40 +20,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: "22"
-          cache: npm
-          registry-url: "https://registry.npmjs.org"
+          bun-version: "1.4.5"
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: Tag must match package.json version
         run: |
-          pkg="$(node -p 'require("./package.json").version')"
+          pkg="$(bun -p 'require("./package.json").version')"
           tag="${GITHUB_REF_NAME#v}"
           [ "$pkg" = "$tag" ] || { echo "package.json $pkg != tag $tag" >&2; exit 1; }
 
       - name: Tests
-        run: npm test
+        run: bun run test
 
       - name: Install Playwright Chromium
-        run: npx playwright install chromium --with-deps
+        run: bunx playwright install chromium --with-deps
 
       - name: Verify microsite seals
-        run: npm run verify:site
+        run: bun run verify:site
 
       - name: Playwright e2e
-        run: npm run test:e2e
+        run: bun run test:e2e
         env:
           CI: true
 
       - name: Publish
-        run: npm publish --provenance --access public
+        run: bun publish --access public
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-plugin:
     # Mirrors plugins/innsigle into DocumentDrivenDX/plugins when the
@@ -68,10 +67,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: "22"
+          bun-version: "1.4.5"
 
       - name: Mint marketplace token
         uses: actions/create-github-app-token@v2
@@ -91,7 +90,7 @@ jobs:
           path: .marketplace
 
       - name: Copy plugin tree
-        run: node scripts/publish-plugin.mjs "$GITHUB_WORKSPACE/.marketplace"
+        run: bun scripts/publish-plugin.mjs "$GITHUB_WORKSPACE/.marketplace"
 
       - name: Commit and push
         working-directory: .marketplace

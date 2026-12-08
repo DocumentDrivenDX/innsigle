@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Build deployable HTML under site/ from:
  *   - curated: docs/website/content/curated/
@@ -308,7 +308,7 @@ function renderMdFile(file, contentRoot, kind) {
   bodyHtml = rewriteMdLinks(bodyHtml, pageUrl);
   if (data.generated === "true" || kind === "generated") {
     bodyHtml =
-      `<p class="gen-banner note">Generated reference: edit sources under <code>docs/helix/</code>, then <code>npm run site:build</code>.</p>\n` +
+      `<p class="gen-banner note">Generated reference: edit sources under <code>docs/helix/</code>, then <code>bun run site:build</code>.</p>\n` +
       bodyHtml;
   }
   const crumbs = [{ title: "Innsigle", href: `${BASE}/` }];

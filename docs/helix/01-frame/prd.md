@@ -252,7 +252,7 @@ Assumptions until ADRs:
 
 | Area | Choice |
 |------|--------|
-| Language/runtime | TypeScript + Bun for CLI |
+| Language/runtime | Bun, JavaScript ESM for the CLI |
 | Crypto | Sign content hash + claim payload (algorithm in ADR) |
 | Key discovery v1 | Public key URL / well-known path; no IdP |
 | Docs channel | Static HTML sites (Hugo-class); footer + claim URL |

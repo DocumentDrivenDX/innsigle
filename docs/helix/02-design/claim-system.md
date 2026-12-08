@@ -330,7 +330,7 @@ Exact flags belong in Contract, not here.
 
 1. ~~Schema JSON Schema + examples~~
 2. ~~ADR + Contract freeze~~ (ADR-001, CONTRACT-001, ADR-003)
-3. ~~Keygen + hash + sign + verify CLI~~ (`src/cli.mjs`, `npm test`)
+3. ~~Keygen + hash + sign + verify CLI~~ (`src/cli.mjs`, `bun test`)
 4. ~~Golden test vectors~~ (`tests/vectors/`, `tests/vectors.test.mjs`)
 5. ~~Docs footer + sample claim~~ (`docs/sample/`)
 6. ~~Mark exploration pack~~ (`docs/sample/assets/marks/`)

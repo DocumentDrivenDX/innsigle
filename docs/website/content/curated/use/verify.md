@@ -35,7 +35,7 @@ still a valid use of the seal family, without cryptographic standing.
 curl -sL -o page.html https://documentdrivendx.github.io/innsigle/sample/
 curl -sL -o att.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/claims/index.attestation.json
 curl -sL -o keys.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/keys.json
-npx innsigle verify --attestation att.json --content page.html --keys keys.json
+bunx innsigle verify --attestation att.json --content page.html --keys keys.json
 ```
 
 Expect: `VALID`. Live: [Sample](../../sample/).

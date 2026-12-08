@@ -29,7 +29,7 @@ Demo uses a stub `op` so recording does not need a vault; production uses
 </video>
 
 [GIF fallback](/captures/walkthrough-hugo.gif) · regenerate with
-`npm run record:hugo-walkthrough`.
+`bun run record:hugo-walkthrough`.
 
 ## Goal
 
@@ -40,7 +40,7 @@ Demo uses a stub `op` so recording does not need a vault; production uses
 
 ## Prerequisites
 
-- Node 20+
+- Bun 1.2+
 - [Hugo](https://gohugo.io/) on `PATH`
 - [1Password CLI](https://developer.1password.com/docs/cli/get-started/) (`op`) signed in  
   (e2e tests / screencast use a fake `op` via `INNSIGLE_OP_BIN`)
@@ -48,7 +48,7 @@ Demo uses a stub `op` so recording does not need a vault; production uses
 ## Automated proof (this repo)
 
 ```bash
-npm test -- tests/hugo-workflow.test.mjs
+bun test tests/hugo-workflow.test.mjs
 # or:
 node scripts/hugo-innsigle-workflow.mjs --out-dir /tmp/hugo-demo --keep
 ```

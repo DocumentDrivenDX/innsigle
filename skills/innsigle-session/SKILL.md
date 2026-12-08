@@ -19,8 +19,8 @@ use the Innsigle CLI to build L2 provenance and propose a colophon.
 2. On request (or session end), run:
 
 ```bash
-# Prefer installed bin (npm install github:DocumentDrivenDX/innsigle → npx innsigle).
-# From a clone without install: node src/cli.mjs …
+# Prefer installed bin (bun add github:DocumentDrivenDX/innsigle → bunx innsigle).
+# From a clone without install: bun src/cli.mjs …
 innsigle provenance build \
   --journal .innsigle/session.jsonl \
   --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -44,6 +44,6 @@ innsigle provenance propose-colo \
 ## Test driver
 
 ```bash
-npm run test:provenance-driver          # fixture: claude+codex journals
-npm run test:provenance-driver:live     # optional live agents
+bun run test:provenance-driver          # fixture: claude+codex journals
+bun run test:provenance-driver:live     # optional live agents
 ```

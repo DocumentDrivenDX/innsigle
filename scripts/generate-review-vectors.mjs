@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Golden vectors for the review and derivation claims (CONTRACT-001 v1.2,
  * ADR-005). Reuses the existing test human key (tests/vectors/ed25519.priv.pem)

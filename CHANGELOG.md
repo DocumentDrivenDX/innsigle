@@ -1,6 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] — 2026-12-08
+
+The CLI runs on Bun. This is also the first tag for the work that landed after
+0.7.0: evidence ledgers, Antigravity transcripts, and the model-primary default.
+
+### Changed
+
+- **Bun is the runtime and the package manager.** The bin is
+  `#!/usr/bin/env bun`. Tests are `bun test`. CI installs Bun 1.4.5. Install
+  with `bun add github:DocumentDrivenDX/innsigle` and run `bunx innsigle`.
+  From a clone, `bun src/cli.mjs`. The source stays JavaScript ESM. A version
+  tag publishes the package to the npm registry with `bun publish`.
+- Unmarked content defaults to **model-primary**. `seal --all` keeps an
+  already-valid richer colophon when the bytes and the composition have not
+  changed, so a CI build-key pass does not replace it.
 
 ### Added
 
@@ -12,6 +26,12 @@
   printed with their totals; none is a verdict.
 - `seal --stale` and `seal --all` leave a claim that carries evidence unchanged
   and say so, so evidence never moves to other bytes or disappears in bulk.
+- **Antigravity transcripts.** `provenance import` and `provenance sync` read
+  Google Antigravity transcripts along with Claude Code. Plugin manifests
+  cover Claude Code and Antigravity.
+- **Plugin publish job** on version tags, when the marketplace GitHub App is
+  configured on the repo. It copies `plugins/innsigle` into
+  DocumentDrivenDX/plugins.
 
 ## [0.7.0] — 2026-11-10
 

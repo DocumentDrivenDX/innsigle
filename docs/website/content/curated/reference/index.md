@@ -27,8 +27,8 @@ If you want the friendly product path first, start at [Home](../) or
 | Kind | Lives in | Rebuild |
 |------|----------|---------|
 | Curated product copy | `docs/website/content/curated/` | Hand-edited |
-| Generated reference | `docs/website/content/generated/` | `npm run site:publish` |
-| Deployable HTML | `site/` | `npm run site:build` |
+| Generated reference | `docs/website/content/generated/` | `bun run site:publish` |
+| Deployable HTML | `site/` | `bun run site:build` |
 
 Edit sources under `docs/`, not the generated HTML under `site/`.
 

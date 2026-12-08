@@ -12,11 +12,11 @@ gates every seal on operator review.
 ## Prerequisites
 
 - Repo has `.innsigle/config.json` (else run `innsigle init --onepassword --site-url <url>` first — operator decision).
-- CLI available. Prefer the installed bin; until the npm package `innsigle`
-  is published, fall back to:
+- CLI available. Prefer the installed bin; until `innsigle` is on the npm
+  registry, fall back to:
 
 ```bash
-npx --package=github:DocumentDrivenDX/innsigle innsigle <args>
+bunx --package=github:DocumentDrivenDX/innsigle innsigle <args>
 ```
 
 - 1Password bridging when the signing key lives on a host outside this

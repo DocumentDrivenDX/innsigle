@@ -1,7 +1,7 @@
 {
   "name": "innsigle",
   "displayName": "Innsigle",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Content provenance and maker's seals for published work: sync Claude Code and Antigravity session transcripts, propose honest colophons, and sign or verify seals.",
   "author": {
     "name": "DocumentDrivenDX",

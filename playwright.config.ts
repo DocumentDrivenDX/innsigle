@@ -43,7 +43,7 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      "SITE_BASE= node scripts/build-site.mjs && npx --yes serve site -l 4173 --no-port-switching",
+      "SITE_BASE= bun scripts/build-site.mjs && bunx serve site -l 4173 --no-port-switching",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

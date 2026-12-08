@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Publish docs/helix (+ glossary sources) into docs/website/content/generated/.
  * Pattern adapted from HELIX scripts/publish-artifacts.py.

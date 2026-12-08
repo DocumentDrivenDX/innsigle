@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * op shim for 1Password bridging tests (PLAN-001 A3).
  * Appends each invocation's argv (JSON, one line) to $INNSIGLE_ECHO_OP_LOG,

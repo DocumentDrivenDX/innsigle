@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Copies the Innsigle dual-host plugin tree (plugin.json, .claude-plugin/plugin.json,
  * skills/) into a local checkout of DocumentDrivenDX/plugins at plugins/innsigle.

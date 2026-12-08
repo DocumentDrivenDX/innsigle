@@ -46,7 +46,7 @@ innsigle keys template \
 ```
 
 Keep `ed25519.priv.pem` offline. Never put it in a gist, bio, or site tree.
-From a clone without install, use `node src/cli.mjs` instead of `innsigle`.
+From a clone without install, use `bun src/cli.mjs` instead of `innsigle`.
 
 ## Publish the issuer document (no server admin)
 

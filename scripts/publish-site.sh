@@ -22,8 +22,8 @@ fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export SITE_BASE="${SITE_BASE:-/innsigle}"
-npm test
-npm run site:build
+bun run test
+bun run site:build
 TMP="${TMPDIR:-/tmp}/innsigle-pages-$$"
 rm -rf "$TMP"
 mkdir -p "$TMP"

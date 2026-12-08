@@ -7,29 +7,29 @@
 | `hugo-workflow.spec.ts` | Walkthrough page + screencast assets; documents Hugo × Innsigle path |
 | `profile-builder.spec.ts` | Maker profile sample + in-browser builder (unsigned, FR-4a, JSON download) |
 
-**CLI workflow e2e** (Hugo on PATH): `npm run test:hugo` →
+**CLI workflow e2e** (Hugo on PATH): `bun run test:hugo` →
 `scripts/hugo-innsigle-workflow.mjs` (init, static wire, build, sign, VALID).
-Screencast: `npm run record:hugo-walkthrough` → `docs/website/static/captures/walkthrough-hugo.{mp4,gif}`.
+Screencast: `bun run record:hugo-walkthrough` → `docs/website/static/captures/walkthrough-hugo.{mp4,gif}`.
 
 ## Run
 
 ```bash
 # Install browsers once
-npx playwright install chromium
+bunx playwright install chromium
 
 # Preferred local agent gate (unit + e2e)
-npm run test:agent
+bun run test:agent
 
 # Build local site (SITE_BASE empty) + serve + test only
-npm run test:e2e
+bun run test:e2e
 
 # Refresh screenshot baselines after intentional visual changes
-npm run test:agent:update
-# or: npm run test:e2e:update
+bun run test:agent:update
+# or: bun run test:e2e:update
 ```
 
-After changing nav, layout, or page copy, run **`npm run test:agent:update`**, commit
+After changing nav, layout, or page copy, run **`bun run test:agent:update`**, commit
 updated files under `e2e/*-snapshots/`, then push. CI does not rewrite baselines.
 
 Screenshots live in `e2e/*-snapshots/`. Review them when assessing DESIGN.md voice
-(craft stamp, readable text, seal marks). CI runs `npm run test:e2e` before Pages deploy.
+(craft stamp, readable text, seal marks). CI runs `bun run test:e2e` before Pages deploy.

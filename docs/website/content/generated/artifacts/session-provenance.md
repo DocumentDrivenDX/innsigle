@@ -393,8 +393,10 @@ Minimal append-only JSONL (implementation sketch):
 | `innsigle provenance build` | Journal → L2 JSON |
 | `innsigle provenance propose-colo` | L2 → colo.json draft |
 | `innsigle claim build …` | Existing; supports provenance pointer / multi-subject |
+| `innsigle provenance import claude-code\|antigravity <jsonl>` | Import raw Claude Code or Antigravity transcripts to journal v1 (PROV-09: counts/paths only) |
+| `innsigle provenance sync <file> [--harness auto\|claude-code\|antigravity]` | Multi-harness discovery across Claude Code (`~/.claude/projects/`) and Antigravity (`~/.gemini/antigravity*/brain/<id>/.system_generated/logs/transcript_full.jsonl`) |
 
-Skill wrappers (Claude Code, Cursor, etc.) call these or embed equivalent logic.
+Skill wrappers (Claude Code, Antigravity, Cursor, etc.) call these or embed equivalent logic. For Antigravity, `sync` reads `transcript_full.jsonl` directly (falling back to `transcript.jsonl`) so `write_file`/`edit_file` character counts for `hi1` are untruncated, strips `<ADDITIONAL_METADATA>` and `<USER_SETTINGS_CHANGE>` from `USER_INPUT`, and skips `<SYSTEM_MESSAGE>` wakeups. When sessions from both Claude Code and Antigravity touch the same file, `sync` merges them into one L2 with `session.harness.name = "mixed"`.
 
 ### Operator gates
 

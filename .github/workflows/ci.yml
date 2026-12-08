@@ -1,4 +1,4 @@
-# PR tier: npm test + seal verification (fast). Playwright e2e is heavy: runs
+# PR tier: bun test + seal verification (fast). Playwright e2e is heavy: runs
 # on dispatch, weekly, or a PR labelled `ci:full`. Deploy (pages.yml, on main)
 # and release (release.yml, on tags) re-run the full suite before publishing,
 # so there is no separate push-to-main run here.
@@ -33,38 +33,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: "22"
-          cache: npm
+          bun-version: "1.4.5"
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: Install Playwright Chromium
         if: env.FULL == 'true'
-        run: npx playwright install chromium --with-deps
+        run: bunx playwright install chromium --with-deps
 
       - name: Unit / integration tests
-        run: npm test
+        run: bun run test
 
       - name: Seal generated sources (build key)
         env:
           INNSIGLE_BUILD_KEY: ${{ secrets.INNSIGLE_BUILD_KEY }}
         run: |
           if [ -n "$INNSIGLE_BUILD_KEY" ]; then
-            node src/cli.mjs seal --all --role build
+            bun src/cli.mjs seal --all --role build
           else
             echo "No INNSIGLE_BUILD_KEY; using committed generated claims"
           fi
 
       - name: Verify microsite seals
-        run: npm run verify:site
+        run: bun run verify:site
 
       - name: Playwright e2e (link integrity + design voice + profile builder)
         if: env.FULL == 'true'
-        run: npm run test:e2e
+        run: bun run test:e2e
         env:
           CI: true
 

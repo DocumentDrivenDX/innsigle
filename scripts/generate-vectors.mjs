@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Regenerate tests/vectors golden files.
  * WARNING: overwrites the test private key and all derived signatures.
@@ -156,7 +156,7 @@ writeFileSync(
       claim_hi_jcs_sha256: sha256Hex(canonicalHi),
       signature_hi_b64url: b64url(sigHi),
       signature_b64url: b64url(sig),
-      note: "TEST KEY ONLY — regenerate with node scripts/generate-vectors.mjs if crypto changes",
+      note: "TEST KEY ONLY — regenerate with bun scripts/generate-vectors.mjs if crypto changes",
     },
     null,
     2,

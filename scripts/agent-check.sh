@@ -27,14 +27,14 @@ elif command -v lsof >/dev/null 2>&1; then
 fi
 
 echo "==> unit + provenance tests"
-npm test
+bun run test
 
 if [[ "$UPDATE_SNAPSHOTS" == "1" ]]; then
   echo "==> Playwright e2e (update baselines, CI=true)"
-  npm run test:e2e:update
+  bun run test:e2e:update
 else
   echo "==> Playwright e2e (CI-mode, no snapshot write)"
-  npm run test:e2e
+  bun run test:e2e
 fi
 
 echo "==> agent checks green"

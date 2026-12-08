@@ -192,6 +192,19 @@ UCs as one brand + claim system.
 - **FR-20a** The measure is a maker declaration, never a detection verdict:
   omitted when journal evidence is absent (never invented), and product
   surfaces MUST NOT present it as an AI-detection score or purity ranking.
+- **FR-21–FR-25** Signed human **review** claims, derivation across a build, and
+  stable document keying (FEAT-006, ADR-005): a review binds a human-role key to
+  a content digest without changing composition; `verify --all --require-review`
+  is the publish gate; a derivation claim carries the review to built outputs.
+- **FR-26** Colophon MAY carry the signed summary of an **evidence ledger**:
+  another tool's per-unit record of what stands behind the content (for example
+  which sentences quote a source and which nothing is recorded for). Sealing
+  reads the ledger, requires that it name the sealed bytes and that its totals
+  recount from its units, and signs the totals with the ledger's digest;
+  `verify --evidence` repeats those checks (ADR-006).
+- **FR-26a** Evidence is counts, never a verdict: product surfaces give each
+  count with its total, never as a score of truth or hallucination, and never
+  carry it to other bytes. It does not change composition or `human_input`.
 
 ### Subsystem: Visual Seal System
 
@@ -254,7 +267,7 @@ Assumptions until ADRs:
 
 | Area | Choice |
 |------|--------|
-| Language/runtime | TypeScript + Bun for CLI |
+| Language/runtime | Bun, JavaScript ESM for the CLI |
 | Crypto | Sign content hash + claim payload (algorithm in ADR) |
 | Key discovery v1 | Public key URL / well-known path; no IdP |
 | Docs channel | Static HTML sites (Hugo-class); footer + claim URL |

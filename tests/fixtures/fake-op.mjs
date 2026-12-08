@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Minimal 1Password CLI stub for innsigle init / sign tests.
  * Honors INNSIGLE_FAKE_OP_STORE (dir) for create/read of private keys.

@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * End-to-end: trivial Hugo site + innsigle init (1Password via fake op) +
  * publish wiring per .innsigle/AGENTS.md + claim/sign/verify.

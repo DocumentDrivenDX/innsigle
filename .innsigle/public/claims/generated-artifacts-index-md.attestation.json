@@ -2,11 +2,11 @@
   "payload": {
     "innsigle": "1",
     "type": "https://innsigle.dev/claim/colophon/v1",
-    "issued_at": "2026-09-30T20:48:46Z",
+    "issued_at": "2026-12-08T05:39:33Z",
     "issuer": {
       "id": "innsigle",
       "name": "Innsigle",
-      "key_id": "ed25519:050bf4d0361a96aa3b6baa3fc2ffd0cb",
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
       "key_url": "https://documentdrivendx.github.io/innsigle/.well-known/innsigle/keys.json"
     },
     "subjects": [
@@ -14,7 +14,7 @@
         "uri": "https://documentdrivendx.github.io/innsigle/reference/artifacts/",
         "digest": {
           "alg": "sha256",
-          "value": "9dcece94e95182af0543aa7cf968c36db14fd0df17fc9f029ae59c89d56a8cab"
+          "value": "c86035a14f3597074caa75da96ceb481313c74e177c4f73d0aab889dd346a09c"
         }
       }
     ],
@@ -44,10 +44,10 @@
   "payload_encoding": "json",
   "signatures": [
     {
-      "key_id": "ed25519:050bf4d0361a96aa3b6baa3fc2ffd0cb",
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
       "alg": "ed25519",
-      "sig": "gNV21PJ51CEZg8hRv_krU_x9xq6c5CFMWUz-Pmi-GsH3kF5NffhlOdX7FhfBrPnCIKGcMz6WETTvaKy4Cl5pAA",
-      "signed_at": "2026-09-30T20:48:46Z"
+      "sig": "auhT8xWXSDiKoLDgNfGR51Rm1atzj7diR3Kfq2rWN0wzf3ni4rU5nP7oMzedPyZREqAFEdzy4kI3kkt6Ee0xDQ",
+      "signed_at": "2026-12-08T05:39:33Z"
     }
   ]
 }

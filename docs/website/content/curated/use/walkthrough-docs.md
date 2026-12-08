@@ -14,13 +14,13 @@ page, attestation, and keys.
 
 ## Prerequisites
 
-- Node 20+
+- Bun 1.2+
 - Innsigle CLI installed ([CLI](../cli/)):
- `npm install github:DocumentDrivenDX/innsigle` then `npx innsigle`,
- or clone and `npm install -g .` / `node src/cli.mjs`
+ `bun add github:DocumentDrivenDX/innsigle` then `bunx innsigle`,
+ or clone and `bun install -g .` / `bun src/cli.mjs`
 
 Commands below use `innsigle`. From a clone without install, substitute
-`node src/cli.mjs`.
+`bun src/cli.mjs`.
 
 ## Steps
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Multi-agent provenance test driver.
  *
@@ -7,12 +7,12 @@
  *
  * Live mode (optional): INNSIGLE_LIVE_AGENTS=1 feeds human-inputs.json prompts
  * to `claude` and `codex` CLIs, records a best-effort journal, writes outputs,
- * then generates colo. Live mode is non-deterministic and not used in npm test.
+ * then generates colo. Live mode is non-deterministic and not used in bun test.
  *
  * Usage:
- *   node scripts/agent-provenance-driver.mjs
- *   node scripts/agent-provenance-driver.mjs --live
- *   node scripts/agent-provenance-driver.mjs --out-dir .tmp-prov-run
+ *   bun scripts/agent-provenance-driver.mjs
+ *   bun scripts/agent-provenance-driver.mjs --live
+ *   bun scripts/agent-provenance-driver.mjs --out-dir .tmp-prov-run
  */
 import { mkdirSync, writeFileSync, readFileSync, existsSync, cpSync } from "node:fs";
 import { join, dirname } from "node:path";

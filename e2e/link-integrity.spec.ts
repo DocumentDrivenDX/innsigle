@@ -122,7 +122,7 @@ test.describe("Link integrity", () => {
     const colo = page.locator(".innsigle-colophon");
     await expect(colo).toBeVisible();
     await expect(colo).toContainText(/Innsigle seal:/);
-    await expect(colo).toContainText(/mixed/);
+    await expect(colo).toContainText(/model-primary/);
     await expect(colo).toContainText(/human key/);
     await colo.getByTitle("View Innsigle attestation").click();
     await expect(colo.getByRole("link", { name: /attestation file/i })).toBeVisible();

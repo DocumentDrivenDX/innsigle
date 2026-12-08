@@ -1,8 +1,8 @@
 /**
- * Install + use: exercise a real package install (not repo-local node src/cli.mjs).
+ * Install + use: exercise a real package install (not repo-local bun src/cli.mjs).
  *
- * 1. npm pack  → tarball as a consumer would get
- * 2. npm install <tgz> into a temp project
+ * 1. bun pm pack  → tarball as a consumer would get
+ * 2. bun add <tgz> into a temp project
  * 3. Run full CONTRACT-001 path via node_modules/.bin/innsigle
  * 4. Verify packaged sample claim with the installed bin
  */
@@ -39,7 +39,7 @@ function run(cmd, args, opts = {}) {
   });
 }
 
-/** Resolve the innsigle bin after npm install (symlink or .cmd on Windows). */
+/** Resolve the innsigle bin after bun add (symlink or .cmd on Windows). */
 function resolveBin(proj) {
   const unix = join(proj, "node_modules", ".bin", "innsigle");
   if (existsSync(unix)) return unix;
@@ -70,7 +70,7 @@ describe("innsigle install + use (pack → install → CLI)", () => {
 
   before(() => {
     work = mkdtempSync(join(tmpdir(), "innsigle-pack-"));
-    const pack = run("npm", ["pack", "--pack-destination", work], { cwd: root });
+    const pack = run("bun", ["pm", "pack", "--destination", work, "--quiet"], { cwd: root });
     assert.equal(pack.status, 0, pack.stderr + pack.stdout);
     const files = readdirSync(work).filter((f) => f.endsWith(".tgz"));
     assert.equal(files.length, 1, `expected one tarball, got ${files.join(",")}`);
@@ -87,7 +87,7 @@ describe("innsigle install + use (pack → install → CLI)", () => {
       }),
     );
 
-    const install = run("npm", ["install", tgz], { cwd: consumer });
+    const install = run("bun", ["add", tgz], { cwd: consumer });
     assert.equal(install.status, 0, install.stderr + install.stdout);
     assert.ok(existsSync(join(consumer, "node_modules", "innsigle", "package.json")));
     assert.ok(resolveBin(consumer), "bin after install");
@@ -414,11 +414,11 @@ describe("innsigle install + use (pack → install → CLI)", () => {
 
   it("docs still describe GitHub install", () => {
     const readme = readFileSync(join(root, "README.md"), "utf8");
-    assert.match(readme, /npm install github:DocumentDrivenDX\/innsigle/);
+    assert.match(readme, /bun add github:DocumentDrivenDX\/innsigle/);
     const cliPage = readFileSync(
       join(root, "docs/website/content/curated/use/cli.md"),
       "utf8",
     );
-    assert.match(cliPage, /npm install github:DocumentDrivenDX\/innsigle/);
+    assert.match(cliPage, /bun add github:DocumentDrivenDX\/innsigle/);
   });
 });

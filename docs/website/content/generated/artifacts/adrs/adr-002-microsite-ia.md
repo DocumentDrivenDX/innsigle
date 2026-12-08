@@ -86,7 +86,7 @@ authoritative for specs
 
 | Success Metric | Review Trigger |
 |----------------|----------------|
-| `npm run site:build` produces Why/Use/Reference + artifact pages | IA change |
+| `bun run site:build` produces Why/Use/Reference + artifact pages | IA change |
 | Generated artifact index groups by activity | HELIX tree reorg |
 
 ## Supersession

@@ -44,11 +44,11 @@ depth, not a tax on using the mark.
 What we claim: the published sample is sealed to its exact file bytes.
 
 ```bash
-npm install github:DocumentDrivenDX/innsigle
+bun add github:DocumentDrivenDX/innsigle
 curl -sL -o page.html https://documentdrivendx.github.io/innsigle/sample/
 curl -sL -o att.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/claims/index.attestation.json
 curl -sL -o keys.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/keys.json
-npx innsigle verify --attestation att.json --content page.html --keys keys.json
+bunx innsigle verify --attestation att.json --content page.html --keys keys.json
 ```
 
 Expect: `VALID`. Live page: [Sample](sample/).

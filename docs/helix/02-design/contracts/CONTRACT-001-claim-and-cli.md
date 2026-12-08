@@ -41,7 +41,7 @@ content hashing rules for v1, and CLI commands that produce and verify them.
   declarations with no content digest. They are **not** this contract's claim
   payload. `innsigle verify` MUST reject them (exit 5) and MUST NOT print
   `VALID`.
-- **Owning system:** Innsigle CLI / library (TypeScript + Bun assumed).
+- **Owning system:** Innsigle CLI / library (Bun, JavaScript ESM).
 
 ## Normative Surface
 

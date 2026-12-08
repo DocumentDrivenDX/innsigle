@@ -1,0 +1,53 @@
+{
+  "payload": {
+    "innsigle": "1",
+    "type": "https://innsigle.dev/claim/colophon/v1",
+    "issued_at": "2026-12-08T05:39:55Z",
+    "issuer": {
+      "id": "innsigle",
+      "name": "Innsigle",
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
+      "key_url": "https://documentdrivendx.github.io/innsigle/.well-known/innsigle/keys.json"
+    },
+    "subjects": [
+      {
+        "uri": "https://documentdrivendx.github.io/innsigle/reference/artifacts/features/feat-006-human-review-and-derivation/",
+        "digest": {
+          "alg": "sha256",
+          "value": "c4a24fae66de4b9d6351ad1653a337f1a00c6accc0bec9ab8d5b059a3ed12d37"
+        }
+      }
+    ],
+    "colophon": {
+      "schema_version": "1",
+      "composition": "model-primary",
+      "ingredients": [
+        {
+          "kind": "model",
+          "name": "Claude",
+          "role": "draft"
+        },
+        {
+          "kind": "tool",
+          "name": "sloptimizer",
+          "role": "rewrite"
+        },
+        {
+          "kind": "human",
+          "name": "operator",
+          "role": "structure-edit"
+        }
+      ],
+      "notes": null
+    }
+  },
+  "payload_encoding": "json",
+  "signatures": [
+    {
+      "key_id": "ed25519:15c6242b6ef825413847e221267959c9",
+      "alg": "ed25519",
+      "sig": "E5xmOr6BYV71DQDcrobcb0i2w6wJ545WHO7ohzxYgb4AMD9XLVIpJuRBck4Q4pdTyIRxP_gPTjiLASl5ZKOvDw",
+      "signed_at": "2026-12-08T05:39:55Z"
+    }
+  ]
+}
