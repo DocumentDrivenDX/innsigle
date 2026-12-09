@@ -154,7 +154,7 @@ describe("claude-code transcript importer (PLAN-001 B1)", () => {
   it("cmdProvenanceImport rejects unknown harness with usage exit", () => {
     const exits = [];
     const errs = [];
-    cmdProvenanceImport(["codex", "whatever.jsonl"], {
+    cmdProvenanceImport(["unknown-harness", "whatever.jsonl"], {
       exit: (code) => exits.push(code),
       error: (m) => errs.push(m),
     });

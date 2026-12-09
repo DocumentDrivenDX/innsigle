@@ -306,6 +306,9 @@ function renderMdFile(file, contentRoot, kind) {
   }
   let bodyHtml = mdToHtml(body);
   bodyHtml = rewriteMdLinks(bodyHtml, pageUrl);
+  if (pageUrl === `${BASE}/use/verify/`) {
+    bodyHtml += `\n<section id="innsigle-web-verifier" class="pb-wrap"></section>\n<script type="module" src="${BASE}/assets/js/verify-widget.js"></script>\n`;
+  }
   if (data.generated === "true" || kind === "generated") {
     bodyHtml =
       `<p class="gen-banner note">Generated reference: edit sources under <code>docs/helix/</code>, then <code>bun run site:build</code>.</p>\n` +
@@ -389,9 +392,14 @@ function copyStatic() {
 
   mkdirSync(join(OUT, "assets/js"), { recursive: true });
   cpSync(join(ROOT, "src/profile.mjs"), join(OUT, "assets/js/profile.mjs"));
+  cpSync(join(ROOT, "src/canonical.mjs"), join(OUT, "assets/js/canonical.mjs"));
   const builderJs = join(ROOT, "docs/website/static/profile-builder.js");
   if (existsSync(builderJs)) {
     cpSync(builderJs, join(OUT, "assets/js/profile-builder.js"));
+  }
+  const verifyJs = join(ROOT, "docs/website/static/verify-widget.js");
+  if (existsSync(verifyJs)) {
+    cpSync(verifyJs, join(OUT, "assets/js/verify-widget.js"));
   }
   writeSampleProfile();
   publishInnsigleWellKnown();
@@ -447,11 +455,13 @@ function ensureCss() {
 }
 
 function main() {
-  // publish first
-  const pub = spawnSync(process.execPath, [join(ROOT, "scripts/publish-artifacts.mjs")], {
-    stdio: "inherit",
-  });
-  if (pub.status !== 0) process.exit(pub.status ?? 1);
+  // publish first (unless SITE_SKIP_PUBLISH=1, e.g. when verifying committed generated docs)
+  if (process.env.SITE_SKIP_PUBLISH !== "1") {
+    const pub = spawnSync(process.execPath, [join(ROOT, "scripts/publish-artifacts.mjs")], {
+      stdio: "inherit",
+    });
+    if (pub.status !== 0) process.exit(pub.status ?? 1);
+  }
 
   // Preserve CSS: load into memory before wipe
   let css = "";

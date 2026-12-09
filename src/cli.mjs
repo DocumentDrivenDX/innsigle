@@ -5,20 +5,25 @@ import { fileURLToPath } from "node:url";
 import {
   b64url,
   b64urlDecode,
+  checkKeyStatus,
   generateEd25519,
+  publicKeyFromPrivatePem,
   sha256Hex,
   signPayload,
   verifyPayload,
 } from "./crypto.mjs";
-import { loadConfig } from "./config.mjs";
+import { jcs } from "./canonical.mjs";
+import { loadConfig, loadProject, PATHS } from "./config.mjs";
 import { runInit } from "./init.mjs";
+import { runKeys } from "./keys-cli.mjs";
 import { readPrivateKeyPem } from "./onepassword.mjs";
 import { runSeal, runPublish, resolveVerifyPaths } from "./seal.mjs";
 import { runEndorse } from "./endorse.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { runStatus, runVerifyAll } from "./status.mjs";
-import { runReview } from "./review.mjs";
+import { loadEndorsements, makeRoles, reviewStateOf, runReview } from "./review.mjs";
 import { runDerive, runVerifyDerived } from "./derive.mjs";
+import { checkTrustPath, isHttpUrl, loadRemoteVerifyInputs } from "./verify-remote.mjs";
 import {
   loadJournal,
   mergeJournals,
@@ -48,15 +53,15 @@ function usage(msg) {
   if (msg) console.error(msg);
   console.error(`innsigle — content origin seal (CONTRACT-001)
 
-Common (uses .innsigle/ + 1Password + optional ~/.config/innsigle/config.json):
-  innsigle init --onepassword --site-url https://example.com
+Common (uses .innsigle/ + local key or 1Password + optional ~/.config/innsigle/config.json):
+  innsigle init (--local | --onepassword) [--build-key] --site-url https://example.com
   innsigle seal <content-file> [--kind model-primary|human-authored|mixed]
                 [--force] [--debug-claim] [--op-account <account>]
-  innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>] [--harness auto|claude-code|antigravity]
-                                       # colophon proposed from agent transcripts (Claude Code / Antigravity)
+  innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>] [--harness auto|claude-code|antigravity|codex|cursor|gemini|opencode]
+                                       # colophon proposed from agent transcripts
   innsigle seal --stale                # re-seal claims whose content drifted
   innsigle seal --all [--role human|build] [--auto]  # default: model-primary (build); explicit mixed/human (human)
-  innsigle endorse --subject-key-id <id>    # human key endorses build key (ADR-004)
+  innsigle endorse --subject-key-id <id> [--subject-key-url <url>] [--subject-issuer-id <id>]
   innsigle review <file> | --all | --stale   # human key signs "a human read this" (ADR-005)
                 [--scope full|<id,id>] [--expires 90d] [--reviewer-name N | --anonymous] [--yes]
   innsigle derive --tree <built-dir> --from <src>… --output <path>…   # build key; embeds the human review
@@ -65,9 +70,10 @@ Common (uses .innsigle/ + 1Password + optional ~/.config/innsigle/config.json):
   innsigle status --reviews            # add REVIEWED | UNREVIEWED | REVIEW-STALE | REVIEW-EXPIRED
   innsigle publish [site-dir]          # copy .innsigle/public → site/.well-known/innsigle
   innsigle status                      # VALID | STALE | ORPHAN | UNSEALED per claim
-  innsigle verify <content-file>
-  innsigle init --onepassword --hugo   # also scaffold the Hugo integration
-  innsigle doctor --hugo [site-dir]    # check mounts, partial, claims, keys
+  innsigle verify <content-file|https://…> [--pin <key_id>]… [--provenance <l2.json>] [--evidence <ledger.json>]
+  innsigle keys add|rotate|revoke|card …     # key lifecycle and social issuer card
+  innsigle init (--local | --onepassword) --hugo   # also scaffold the Hugo integration
+  innsigle doctor [--hugo] [site-dir]  # check config, keys, claims (and Hugo wiring)
   innsigle --version                   # pin without a wrapper script
   innsigle verify --all                # CI gate: nonzero if anything not VALID
 
@@ -76,16 +82,16 @@ Low-level:
   innsigle keys template --issuer-id <id> --issuer-name <name> --public-key <b64url> --key-id <id> [--out file]
   innsigle claim build --content <file> [--uri <uri>] --colo <colo.json> [issuer flags…] [--out file]
                        [--evidence <ledger.json>] [--evidence-uri <uri>]
-  innsigle sign --claim <file> [--key <private.pem>] [--out file]
-  innsigle verify --attestation <file> --content <file> --keys <file>
+  innsigle sign --claim <file> [--key <private.pem>] [--op-account <account>] [--out file]
+  innsigle verify --attestation <file|url> --content <file|url> [--keys <file|url> | --fetch-keys]
   innsigle seal <file> --evidence <ledger.json> [--evidence-uri <uri>]
   innsigle verify <file> --evidence <ledger.json>   # also check the signed evidence ledger
   innsigle colo example --kind model-primary|human-authored|mixed [--human-input]
                                        # --human-input: include a valid example of the optional
                                        # declared human_input measure (method hi1, CONTRACT-001 v1.1)
   innsigle provenance build|propose-colo …
-  innsigle provenance import claude-code|antigravity <transcript.jsonl> [--out journal.jsonl]
-  innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity] [--transcript-dir <dir>] [--out <l2.json>]
+  innsigle provenance import claude-code|antigravity|codex|cursor|gemini|opencode <transcript> [--out journal.jsonl]
+  innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity|codex|cursor|gemini|opencode] [--transcript-dir <dir>] [--out <l2.json>]
   innsigle profile init --id <slug> --name <name> [--out-dir DIR]
   innsigle profile add --title <title> --kind mixed|human-authored|model-primary [--url URL] [--model NAME]
   innsigle profile render|footer|bio|validate|claim …
@@ -255,10 +261,11 @@ function cmdClaimBuild(args) {
 function loadSigningKeyPem(args) {
   const keyPath = arg(args, "--key");
   if (keyPath) return readFileSync(keyPath, "utf8");
+  const account = arg(args, "--op-account");
   const ref = arg(args, "--op-ref");
   if (ref) {
     try {
-      return readPrivateKeyPem(ref);
+      return readPrivateKeyPem(ref, { account });
     } catch (e) {
       console.error(`INVALID: ${e.message}`);
       process.exit(EXIT.usage);
@@ -268,13 +275,13 @@ function loadSigningKeyPem(args) {
   const cfgRef = cfg?.onepassword?.private_key_ref;
   if (cfgRef) {
     try {
-      return readPrivateKeyPem(cfgRef);
+      return readPrivateKeyPem(cfgRef, { account });
     } catch (e) {
       console.error(`INVALID: ${e.message}`);
       process.exit(EXIT.usage);
     }
   }
-  usage("missing --key (or innsigle init --onepassword / --op-ref)");
+  usage("missing --key (or innsigle init --local / --onepassword / --op-ref)");
 }
 
 function cmdSign(args) {
@@ -285,6 +292,18 @@ function cmdSign(args) {
   }
   assertAbsoluteKeyUrl(payload.issuer.key_url);
   const privateKeyPem = loadSigningKeyPem(args);
+  try {
+    const derived = publicKeyFromPrivatePem(privateKeyPem).keyId;
+    if (payload.issuer.key_id && derived !== payload.issuer.key_id) {
+      console.error(
+        `INVALID: signing key (${derived}) does not match claim issuer.key_id (${payload.issuer.key_id})`,
+      );
+      process.exit(EXIT.badKey);
+    }
+  } catch (e) {
+    console.error(`INVALID: unreadable private key (${e.message})`);
+    process.exit(EXIT.badKey);
+  }
   const sig = signPayload(payload, privateKeyPem);
   const attestation = {
     payload,
@@ -301,7 +320,7 @@ function cmdSign(args) {
   writeOut(arg(args, "--out"), JSON.stringify(attestation, null, 2));
 }
 
-function cmdVerify(args) {
+async function cmdVerify(args) {
   // Repo form: innsigle verify --all (CI gate over .innsigle/public/claims/)
   if (args.includes("--all")) {
     process.exit(runVerifyAll(args, {}));
@@ -310,53 +329,107 @@ function cmdVerify(args) {
   if (args.includes("--derived")) {
     process.exit(runVerifyDerived(args, {}));
   }
-  // Short form: innsigle verify <content>
-  // Long form: --attestation --content --keys
-  const hasLong =
-    args.includes("--attestation") || args.includes("--content") || args.includes("--keys");
-  let contentPath;
-  let attPath;
-  let keysPath;
 
-  if (!hasLong && args.length >= 1 && !args[0].startsWith("-")) {
-    const resolved = resolveVerifyPaths(args);
-    contentPath = resolved.content;
-    attPath = resolved.att;
-    keysPath = resolved.keys;
-    if (!contentPath || !attPath || !keysPath) {
-      console.error(
-        "INVALID: could not resolve attestation/keys for short verify (need .innsigle/ or --attestation/--keys)",
-      );
-      if (contentPath) console.error(`content=${contentPath}`);
-      if (attPath) console.error(`attestation=${attPath}`);
-      if (keysPath) console.error(`keys=${keysPath}`);
-      process.exit(EXIT.usage);
+  const contentFlag = arg(args, "--content");
+  const attFlag = arg(args, "--attestation");
+  const keysFlag = arg(args, "--keys");
+  const fetchKeys = args.includes("--fetch-keys");
+  const firstPositional = (() => {
+    const valueFlags = new Set([
+      "--attestation",
+      "--content",
+      "--keys",
+      "--evidence",
+      "--provenance",
+      "--pin",
+      "--max-depth",
+      "--endorsements-dir",
+    ]);
+    for (let i = 0; i < args.length; i++) {
+      if (args[i].startsWith("-")) {
+        if (valueFlags.has(args[i])) i++;
+        continue;
+      }
+      return args[i];
     }
-  } else if (!args.includes("--attestation") && args.some((a) => !a.startsWith("-"))) {
-    // mixed: content positional + optional flags
-    const resolved = resolveVerifyPaths(args);
-    contentPath = arg(args, "--content") || resolved.content;
-    attPath = arg(args, "--attestation") || resolved.att;
-    keysPath = arg(args, "--keys") || resolved.keys;
-  } else {
-    contentPath = requireArg(args, "--content");
-    attPath = requireArg(args, "--attestation");
-    keysPath = requireArg(args, "--keys");
-  }
+    return undefined;
+  })();
 
-  if (!contentPath || !attPath || !keysPath) {
-    usage("verify <content>   or   verify --attestation … --content … --keys …");
-  }
+  const remoteMode =
+    isHttpUrl(firstPositional) ||
+    isHttpUrl(contentFlag) ||
+    isHttpUrl(attFlag) ||
+    isHttpUrl(keysFlag) ||
+    fetchKeys;
 
   let attestation;
   let keys;
-  try {
-    attestation = JSON.parse(readFileSync(attPath, "utf8"));
-    keys = JSON.parse(readFileSync(keysPath, "utf8"));
-  } catch {
-    console.error("INVALID: schema/parse");
-    process.exit(EXIT.badSchema);
+  let contentBytes;
+  let embeddedSourceSeal = false;
+
+  if (remoteMode) {
+    try {
+      const loaded = await loadRemoteVerifyInputs({
+        contentArg: contentFlag || firstPositional,
+        attArg: attFlag,
+        keysArg: keysFlag,
+        fetchKeys,
+      });
+      attestation = loaded.attestation;
+      keys = loaded.keysDoc;
+      contentBytes = loaded.contentBytes;
+      embeddedSourceSeal = Boolean(loaded.embeddedSourceSeal);
+    } catch (e) {
+      console.error(`INVALID: ${e.message}`);
+      process.exit(EXIT.usage);
+    }
+  } else {
+    // Short form: innsigle verify <content>
+    // Long form: --attestation --content --keys
+    const hasLong = Boolean(attFlag || contentFlag || keysFlag);
+    let contentPath;
+    let attPath;
+    let keysPath;
+
+    if (!hasLong && firstPositional) {
+      const resolved = resolveVerifyPaths(args);
+      contentPath = resolved.content;
+      attPath = resolved.att;
+      keysPath = resolved.keys;
+      if (!contentPath || !attPath || !keysPath) {
+        console.error(
+          "INVALID: could not resolve attestation/keys for short verify (need .innsigle/ or --attestation/--keys)",
+        );
+        if (contentPath) console.error(`content=${contentPath}`);
+        if (attPath) console.error(`attestation=${attPath}`);
+        if (keysPath) console.error(`keys=${keysPath}`);
+        process.exit(EXIT.usage);
+      }
+    } else if (!attFlag && firstPositional) {
+      const resolved = resolveVerifyPaths(args);
+      contentPath = contentFlag || resolved.content;
+      attPath = attFlag || resolved.att;
+      keysPath = keysFlag || resolved.keys;
+    } else {
+      contentPath = requireArg(args, "--content");
+      attPath = requireArg(args, "--attestation");
+      keysPath = requireArg(args, "--keys");
+    }
+
+    if (!contentPath || !attPath || !keysPath) {
+      usage("verify <content|https://…>   or   verify --attestation … --content … --keys …");
+    }
+
+    try {
+      attestation = JSON.parse(readFileSync(attPath, "utf8"));
+      keys = JSON.parse(readFileSync(keysPath, "utf8"));
+      contentBytes = readFileSync(contentPath);
+    } catch {
+      console.error("INVALID: schema/parse");
+      process.exit(EXIT.badSchema);
+    }
   }
+
   const payload = attestation.payload;
   if (
     payload?.type === PLAIN_TYPE ||
@@ -373,6 +446,10 @@ function cmdVerify(args) {
     console.error("INVALID: schema");
     process.exit(EXIT.badSchema);
   }
+  if (payload.type && payload.type !== "https://innsigle.dev/claim/colophon/v1") {
+    console.error(`INVALID: unexpected claim type ${payload.type}`);
+    process.exit(EXIT.badSchema);
+  }
   if (!payload.issuer?.key_url) {
     console.error("INVALID: missing issuer.key_url in signed payload");
     process.exit(EXIT.badSchema);
@@ -387,23 +464,50 @@ function cmdVerify(args) {
     process.exit(EXIT.badSchema);
   }
   const sigBlock = attestation.signatures[0];
+  if (sigBlock.alg && sigBlock.alg !== "ed25519") {
+    console.error(`INVALID: unsupported signature alg ${sigBlock.alg}`);
+    process.exit(EXIT.badSchema);
+  }
+  if (payload.issuer.key_id && sigBlock.key_id !== payload.issuer.key_id) {
+    console.error("INVALID: key_mismatch (signature key_id differs from payload.issuer.key_id)");
+    process.exit(EXIT.badSchema);
+  }
   const key = keys.keys?.find((k) => k.key_id === sigBlock.key_id);
   if (!key) {
     console.error("INVALID: unknown_key");
     process.exit(EXIT.badKey);
   }
-  if (key.revoked_at) {
-    console.error("INVALID: revoked_key");
+  const keyStatus = checkKeyStatus(key, sigBlock.signed_at || payload.issued_at);
+  if (!keyStatus.ok) {
+    console.error(`INVALID: ${keyStatus.reason}`);
     process.exit(EXIT.badKey);
   }
-  const contentHash = sha256Hex(readFileSync(contentPath));
+  if (payload.colophon?.human_input !== undefined) {
+    try {
+      validateHumanInput(payload.colophon.human_input);
+    } catch (e) {
+      console.error(`INVALID: colophon ${e.message}`);
+      process.exit(EXIT.badSchema);
+    }
+  }
+  const pubRaw = b64urlDecode(key.public_key || "");
+  if (pubRaw.length !== 32) {
+    console.error("INVALID: bad_key (public_key must be 32 raw Ed25519 bytes)");
+    process.exit(EXIT.badKey);
+  }
+  const contentHash = sha256Hex(contentBytes);
   const subject = payload.subjects?.[0];
-  if (!subject?.digest?.value || subject.digest.value !== contentHash) {
+  if (!embeddedSourceSeal && (!subject?.digest?.value || subject.digest.value !== contentHash)) {
     console.error("INVALID: content_mismatch");
     console.error(`composition=${payload.colophon?.composition ?? "?"}`);
     process.exit(EXIT.contentMismatch);
   }
-  const ok = verifyPayload(payload, b64urlDecode(sigBlock.sig), b64urlDecode(key.public_key));
+  let ok = false;
+  try {
+    ok = verifyPayload(payload, b64urlDecode(sigBlock.sig || ""), pubRaw);
+  } catch {
+    ok = false;
+  }
   if (!ok) {
     console.error("INVALID: bad_signature");
     process.exit(EXIT.badSig);
@@ -416,14 +520,42 @@ function cmdVerify(args) {
       process.exit(EXIT.badSchema);
     }
     try {
-      checkEvidence(evidence, evidencePath, contentHash);
+      checkEvidence(evidence, evidencePath, subject.digest.value);
     } catch (e) {
       console.error("INVALID: evidence_mismatch");
       console.error(e.message);
       process.exit(EXIT.contentMismatch);
     }
   }
+  const provRef = payload.colophon?.provenance;
+  const provPath = arg(args, "--provenance");
+  if (args.includes("--provenance")) {
+    if (!provPath || !provRef?.digest?.value) {
+      console.error(`INVALID: ${provRef ? "--provenance needs an L2 JSON file" : "the claim carries no provenance pointer"}`);
+      process.exit(EXIT.badSchema);
+    }
+    let rawProv;
+    let parsedProv;
+    try {
+      rawProv = readFileSync(provPath);
+      parsedProv = JSON.parse(rawProv.toString("utf8"));
+    } catch {
+      console.error(`INVALID: cannot read provenance file ${provPath}`);
+      process.exit(EXIT.badSchema);
+    }
+    const rawHex = sha256Hex(rawProv);
+    const jcsHex = sha256Hex(jcs(parsedProv));
+    if (provRef.digest.value !== rawHex && provRef.digest.value !== jcsHex) {
+      console.error("INVALID: provenance_mismatch (digest differs from signed colophon.provenance.digest)");
+      process.exit(EXIT.contentMismatch);
+    }
+  }
+
   console.log("VALID");
+  if (embeddedSourceSeal) {
+    console.log("note=embedded source seal verified by signature (content bytes are rendered HTML, not source markdown)");
+  }
+  if (keyStatus.note) console.log(`key_note=${keyStatus.note}`);
   console.log(`issuer=${payload.issuer.id}`);
   console.log(`key_url=${payload.issuer.key_url}`);
   console.log(`composition=${payload.colophon.composition}`);
@@ -433,7 +565,58 @@ function cmdVerify(args) {
     );
   }
   if (evidence) for (const line of evidenceLines(evidence, Boolean(evidencePath))) console.log(line);
+  if (provPath) console.log(`provenance=checked (${provRef.digest.alg}:${provRef.digest.value.slice(0, 12)}…)`);
   console.log(`key_id=${sigBlock.key_id}`);
+
+  if (Array.isArray(attestation.reviews) && attestation.reviews.length) {
+    const project = loadProject();
+    const endoDirs = [];
+    if (project) endoDirs.push(join(project.repoRoot, PATHS.public, "endorsements"));
+    const extraEndoDir = arg(args, "--endorsements-dir");
+    if (extraEndoDir) endoDirs.push(extraEndoDir);
+    const roles = makeRoles({
+      config: project?.config,
+      keysDoc: keys,
+      endorsements: loadEndorsements(endoDirs),
+    });
+    const st = reviewStateOf(attestation, {
+      contentDigest: subject.digest.value,
+      keysDoc: keys,
+      roles,
+      now: Date.now(),
+    });
+    const who = st.best?.review?.reviewer?.name || st.best?.key_id || "";
+    console.log(
+      `review=${st.state}${st.reason ? `(${st.reason})` : ""}${who ? ` by ${who}` : ""}`,
+    );
+  }
+
+  const pins = multiArg(args, "--pin");
+  if (pins.length) {
+    const project = loadProject();
+    const endoDirs = [];
+    if (project) endoDirs.push(join(project.repoRoot, PATHS.public, "endorsements"));
+    const extraEndoDir = arg(args, "--endorsements-dir");
+    if (extraEndoDir) endoDirs.push(extraEndoDir);
+    const maxDepthRaw = arg(args, "--max-depth");
+    const maxDepth = maxDepthRaw ? Number.parseInt(maxDepthRaw, 10) : 3;
+    const trust = await checkTrustPath({
+      targetKeyId: sigBlock.key_id,
+      targetKeyUrl: payload.issuer.key_url,
+      pins,
+      maxDepth: Number.isFinite(maxDepth) && maxDepth >= 0 ? maxDepth : 3,
+      keysDocs: [keys],
+      localEndorsementDirs: endoDirs,
+      allowRemote: remoteMode,
+    });
+    console.log(
+      `trust=${trust.mode}${trust.path.length ? ` (${trust.path.join(" -> ")})` : ""}`,
+    );
+    if (!trust.recognized) {
+      console.error("INVALID: issuer key not recognized by --pin set");
+      process.exit(EXIT.badKey);
+    }
+  }
   process.exit(EXIT.ok);
 }
 
@@ -463,7 +646,7 @@ function cmdProvenanceBuild(args) {
       cwd,
       generator: {
         name: "innsigle-provenance",
-        version: "0.2.0",
+        version: packageVersion(),
         uri: null,
       },
       harness: { name: arg(args, "--harness") || "cli", version: null },
@@ -610,8 +793,7 @@ switch (cmd) {
     cmdKeygen(rest);
     break;
   case "keys":
-    if (rest[0] !== "template") usage();
-    cmdKeysTemplate(rest.slice(1));
+    process.exit(runKeys(rest, { nowIso }));
     break;
   case "claim":
     if (rest[0] !== "build") usage();
@@ -621,7 +803,7 @@ switch (cmd) {
     cmdSign(rest);
     break;
   case "verify":
-    cmdVerify(rest);
+    await cmdVerify(rest);
     break;
   case "status": {
     const code = runStatus(rest, {});

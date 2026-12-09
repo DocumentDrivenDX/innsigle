@@ -44,6 +44,9 @@ jobs:
       - name: Unit / integration tests
         run: bun run test
 
+      - name: Publish HELIX artifacts before sealing
+        run: bun run site:publish
+
       - name: Seal generated sources (build key)
         env:
           INNSIGLE_BUILD_KEY: ${{ secrets.INNSIGLE_BUILD_KEY }}
@@ -62,9 +65,10 @@ jobs:
         env:
           CI: true
 
-      - name: Publish artifacts + build site (Pages base)
+      - name: Build site (Pages base)
         env:
           SITE_BASE: /innsigle
+          SITE_SKIP_PUBLISH: "1"
         run: bun run site:build
 
       - name: Configure Pages

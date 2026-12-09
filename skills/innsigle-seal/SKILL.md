@@ -60,7 +60,7 @@ innsigle verify --all    # exits nonzero on any non-VALID (CI gate)
 2. **Sync provenance** for the file being sealed:
 
 ```bash
-innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity] [--transcript-dir <dir>] [--out <l2.json>]
+innsigle provenance sync <content-file> [--harness auto|claude-code|antigravity|codex|cursor|gemini|opencode] [--transcript-dir <dir>] [--out <l2.json>]
 ```
 
 Finds agent transcripts for this repo across Claude Code (`~/.claude/projects/<cwd with every non-alphanumeric character replaced by "-">/`, e.g. `/home/erik/Projects/aibadge` → `-home-erik-Projects-aibadge` and `/home/erik/my.site` → `-home-erik-my-site`) and Antigravity (`~/.gemini/antigravity*/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`), imports every session whose file writes touched the content file, merges them, and writes `.innsigle/provenance/<slug>.l2.json`. Re-run after more conversation — the provenance accumulates. Summaries and counts only; message bodies never leave the transcript (PROV-09).
@@ -93,6 +93,18 @@ Optional, after the operator publishes the L2 somewhere:
 `--provenance-uri <uri>` embeds `provenance.uri` + `provenance.digest`
 (PROV-06). The L2 under `.innsigle/provenance/` is **not** auto-published
 (PROV-08); do not copy it into `public/` yourself.
+
+5. **Human review, derivations, evidence ledgers, and keys (when requested):**
+
+```bash
+innsigle review <file> --yes                         # human-role key only; never changes composition
+innsigle derive --tree site --from <src> --output <out>   # build key carries review to built output
+innsigle verify --derived site                       # verify output -> derivation -> source review
+innsigle seal <file> --evidence ledger.json          # seal an external evidence ledger summary
+innsigle verify <file> --evidence ledger.json        # verify ledger digest, subject, and totals
+innsigle keys add|rotate|revoke|card                 # manage keys and social issuer cards
+innsigle doctor [--hugo]                             # check project wiring and claims
+```
 
 ## Hard rules
 

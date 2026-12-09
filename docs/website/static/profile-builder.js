@@ -32,6 +32,10 @@ function mount(root) {
     <fieldset>
       <legend>You</legend>
       <p>
+        <label for="pb-import-json">Load existing profile.json (optional)</label>
+        <input id="pb-import-json" type="file" accept="application/json,.json" />
+      </p>
+      <p>
         <label for="pb-name">Name</label>
         <input id="pb-name" name="name" required autocomplete="name" />
       </p>
@@ -47,6 +51,22 @@ function mount(root) {
         <label for="pb-url">Published profile URL (optional)</label>
         <input id="pb-url" name="profile_url" type="url" placeholder="https://you.github.io/innsigle/" />
       </p>
+      <p id="pb-profile-error" class="pb-error" hidden></p>
+      <details>
+        <summary>Optional issuer key discovery (ADR-003)</summary>
+        <p>
+          <label for="pb-issuer-id">Issuer id</label>
+          <input id="pb-issuer-id" name="issuer_id" placeholder="your-house" />
+        </p>
+        <p>
+          <label for="pb-issuer-key-id">Key id</label>
+          <input id="pb-issuer-key-id" name="issuer_key_id" placeholder="ed25519:…" />
+        </p>
+        <p>
+          <label for="pb-issuer-key-url">Keys URL</label>
+          <input id="pb-issuer-key-url" name="issuer_key_url" type="url" placeholder="https://example.com/.well-known/innsigle/keys.json" />
+        </p>
+      </details>
     </fieldset>
     <fieldset>
       <legend>Links</legend>
@@ -74,6 +94,10 @@ function mount(root) {
         <input id="pb-model" name="model" placeholder="Claude" />
       </p>
       <p>
+        <label for="pb-tools">Editorial / other tools (optional, comma-separated)</label>
+        <input id="pb-tools" name="tools" placeholder="sloptimizer, Quarto" />
+      </p>
+      <p>
         <label for="pb-notes">Notes (optional)</label>
         <input id="pb-notes" name="notes" />
       </p>
@@ -89,8 +113,10 @@ function mount(root) {
       <p class="pb-hint">Unsigned declaration. Recipients do not run verify. Put the bio card in X, LinkedIn, or Slack.</p>
       <label for="pb-bio-card">Bio card</label>
       <pre id="pb-bio-card" class="pb-pre"></pre>
+      <p><button type="button" id="pb-copy-bio">Copy bio card</button></p>
       <label for="pb-footer">Footer line (last work)</label>
       <pre id="pb-footer" class="pb-pre"></pre>
+      <p><button type="button" id="pb-copy-footer">Copy footer line</button></p>
       <p class="pb-actions">
         <button type="button" id="pb-dl-json">Download profile.json</button>
         <button type="button" id="pb-dl-html">Download index.html</button>
@@ -111,6 +137,35 @@ function mount(root) {
     works: [],
   };
 
+  form.querySelector("#pb-import-json").addEventListener("change", async (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const pErr = form.querySelector("#pb-profile-error");
+    pErr.hidden = true;
+    try {
+      const loaded = validateProfile(JSON.parse(await file.text()));
+      form.querySelector("#pb-name").value = loaded.name || "";
+      form.querySelector("#pb-id").value = loaded.id || "";
+      form.querySelector("#pb-bio").value = loaded.bio || "";
+      form.querySelector("#pb-url").value = loaded.profile_url || "";
+      form.querySelector("#pb-issuer-id").value = loaded.issuer?.id || "";
+      form.querySelector("#pb-issuer-key-id").value = loaded.issuer?.key_id || "";
+      form.querySelector("#pb-issuer-key-url").value = loaded.issuer?.key_url || "";
+      state.links = (loaded.links || []).map((l) => ({ label: l.label || "", url: l.url || "" }));
+      state.works = loaded.works || [];
+      renderLinks();
+      refresh();
+    } catch (e) {
+      pErr.hidden = false;
+      pErr.textContent = `Could not import profile.json: ${e.message || e}`;
+    }
+  });
+  form.querySelector("#pb-copy-bio").addEventListener("click", () => {
+    copyText(form.querySelector("#pb-bio-card").textContent, form.querySelector("#pb-copy-bio"));
+  });
+  form.querySelector("#pb-copy-footer").addEventListener("click", () => {
+    copyText(form.querySelector("#pb-footer").textContent, form.querySelector("#pb-copy-footer"));
+  });
   form.querySelector("#pb-add-link").addEventListener("click", () => {
     state.links.push({ label: "", url: "" });
     renderLinks();
@@ -188,17 +243,32 @@ function mount(root) {
     }
     try {
       const draft = currentDraft();
+      const composition = form.querySelector("input[name=kind]:checked").value;
+      const model = form.querySelector("#pb-model").value.trim() || undefined;
+      const toolsRaw = form.querySelector("#pb-tools").value.trim();
+      const extraTools = toolsRaw
+        ? toolsRaw
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .map((name) => ({ kind: "tool", name, role: "edit" }))
+        : [];
       const next = addWork(draft, {
         title,
         url: form.querySelector("#pb-work-url").value.trim() || undefined,
-        composition: form.querySelector("input[name=kind]:checked").value,
-        model: form.querySelector("#pb-model").value.trim() || undefined,
+        composition,
+        model,
         notes: form.querySelector("#pb-notes").value.trim() || undefined,
       });
+      if (extraTools.length) {
+        const added = next.works[next.works.length - 1];
+        added.colophon.ingredients = [...(added.colophon.ingredients || []), ...extraTools];
+      }
       state.works = next.works;
       form.querySelector("#pb-title").value = "";
       form.querySelector("#pb-work-url").value = "";
       form.querySelector("#pb-model").value = "";
+      form.querySelector("#pb-tools").value = "";
       form.querySelector("#pb-notes").value = "";
       refresh();
     } catch (e) {
@@ -213,6 +283,17 @@ function mount(root) {
     const bio = form.querySelector("#pb-bio").value.trim();
     const profile_url = form.querySelector("#pb-url").value.trim();
     const links = state.links.filter((l) => l.label.trim() && l.url.trim());
+    const issuerId = form.querySelector("#pb-issuer-id").value.trim();
+    const issuerKeyId = form.querySelector("#pb-issuer-key-id").value.trim();
+    const issuerKeyUrl = form.querySelector("#pb-issuer-key-url").value.trim();
+    const issuer =
+      issuerId || issuerKeyId || issuerKeyUrl
+        ? {
+            ...(issuerId ? { id: issuerId } : {}),
+            ...(issuerKeyId ? { key_id: issuerKeyId } : {}),
+            ...(issuerKeyUrl ? { key_url: issuerKeyUrl } : {}),
+          }
+        : null;
     return {
       innsigle_profile: "1",
       id,
@@ -220,18 +301,22 @@ function mount(root) {
       ...(bio ? { bio } : {}),
       ...(profile_url ? { profile_url } : {}),
       links,
-      issuer: null,
+      issuer,
       works: state.works,
       generated_at: nowIso(),
     };
   }
 
-  function tryProfile() {
+  function tryProfileWithError() {
     try {
-      return validateProfile(currentDraft());
-    } catch {
-      return null;
+      return { profile: validateProfile(currentDraft()), error: null };
+    } catch (e) {
+      return { profile: null, error: e instanceof ProfileError ? e.message : String(e.message || e) };
     }
+  }
+
+  function tryProfile() {
+    return tryProfileWithError().profile;
   }
 
   function jsonBlob() {
@@ -275,7 +360,20 @@ function mount(root) {
 
   async function refresh() {
     renderWorks();
-    const p = tryProfile();
+    const { profile: p, error } = tryProfileWithError();
+    const pErr = form.querySelector("#pb-profile-error");
+    const hasUserInput =
+      form.querySelector("#pb-id").value.trim() ||
+      form.querySelector("#pb-url").value.trim() ||
+      form.querySelector("#pb-issuer-key-id").value.trim() ||
+      form.querySelector("#pb-issuer-key-url").value.trim();
+    if (error && hasUserInput) {
+      pErr.hidden = false;
+      pErr.textContent = error;
+    } else {
+      pErr.hidden = true;
+      pErr.textContent = "";
+    }
     const bioEl = form.querySelector("#pb-bio-card");
     const footEl = form.querySelector("#pb-footer");
     if (p) {
@@ -292,6 +390,20 @@ function mount(root) {
 
   renderLinks();
   refresh();
+}
+
+function copyText(text, btn) {
+  if (!navigator.clipboard) return;
+  const orig = btn.textContent;
+  navigator.clipboard.writeText(text).then(
+    () => {
+      btn.textContent = "Copied";
+      setTimeout(() => {
+        btn.textContent = orig;
+      }, 1200);
+    },
+    () => {},
+  );
 }
 
 function download(filename, body, type) {

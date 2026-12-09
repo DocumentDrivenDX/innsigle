@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { jcs } from "./canonical.mjs";
-import { b64url, b64urlDecode, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
+import { b64url, b64urlDecode, checkKeyStatus, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
 import {
   PATHS,
   defaultAttestationPath,
@@ -212,7 +212,8 @@ export function checkReview({ review, keysDoc, roles, contentDigest, now }) {
   if (sb.key_id !== pl.issuer.key_id) return bad("key_mismatch");
   const key = keysDoc?.keys?.find((k) => k.key_id === sb.key_id);
   if (!key) return bad("unknown_key");
-  if (key.revoked_at) return bad("revoked_key");
+  const keyStatus = checkKeyStatus(key, sb.signed_at || pl.issued_at);
+  if (!keyStatus.ok) return bad(keyStatus.reason);
   let ok = false;
   try {
     ok = verifyPayload(pl, b64urlDecode(sb.sig), b64urlDecode(key.public_key));

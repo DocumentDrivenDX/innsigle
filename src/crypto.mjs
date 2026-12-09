@@ -27,6 +27,51 @@ export function keyIdFromPublicKey(publicKeyRaw) {
   return `ed25519:${sha256Hex(raw).slice(0, 32)}`;
 }
 
+/** Derive the public key (raw 32 bytes) and key_id from an Ed25519 private key PEM. */
+export function publicKeyFromPrivatePem(privateKeyPem) {
+  const priv = createPrivateKey(privateKeyPem);
+  const pub = createPublicKey(priv);
+  const spki = pub.export({ type: "spki", format: "der" });
+  const publicKeyRaw = publicKeyToRaw(spki);
+  return { publicKeyRaw, keyId: keyIdFromPublicKey(publicKeyRaw) };
+}
+
+/**
+ * Check whether an issuer key is acceptable for a signature made at `signedAt`.
+ *
+ * - `revoked_at`: hard revocation (fail closed) unless `revocation_reason` is
+ *   explicitly `"superseded"` and `signedAt` is strictly before `revoked_at`.
+ * - `retired_at`: routine rotation — seals dated strictly before `retired_at`
+ *   remain verifiable, while anything signed at/after `retired_at` fails.
+ *
+ * @param {object} key
+ * @param {string} [signedAt]
+ * @returns {{ ok: boolean, reason?: string, note?: string }}
+ */
+export function checkKeyStatus(key, signedAt) {
+  const signedMs = typeof signedAt === "string" ? Date.parse(signedAt) : NaN;
+  if (key?.revoked_at) {
+    const revMs = Date.parse(key.revoked_at);
+    if (
+      key.revocation_reason === "superseded" &&
+      !Number.isNaN(signedMs) &&
+      !Number.isNaN(revMs) &&
+      signedMs < revMs
+    ) {
+      return { ok: true, note: "key_superseded_after_sign" };
+    }
+    return { ok: false, reason: "revoked_key" };
+  }
+  if (key?.retired_at) {
+    const retMs = Date.parse(key.retired_at);
+    if (!Number.isNaN(retMs) && (Number.isNaN(signedMs) || signedMs >= retMs)) {
+      return { ok: false, reason: "retired_key" };
+    }
+    return { ok: true, note: "key_retired_after_sign" };
+  }
+  return { ok: true };
+}
+
 export function rawToSpkiPublic(raw) {
   if (raw.length !== 32) throw new Error("raw public key must be 32 bytes");
   const prefix = Buffer.from("302a300506032b6570032100", "hex");

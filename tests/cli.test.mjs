@@ -93,6 +93,7 @@ describe("innsigle CLI CONTRACT-001", () => {
     writeFileSync(content, "<html><body>tampered</body></html>\n");
     r = run(["verify", "--attestation", attPath, "--content", content, "--keys", keysPath]);
     assert.equal(r.status, 3, r.stderr);
+    rmSync(tmp, { recursive: true, force: true });
   });
 
   it("claim build rejects relative key_url (ADR-003)", () => {
@@ -122,6 +123,7 @@ describe("innsigle CLI CONTRACT-001", () => {
     ]);
     assert.equal(r.status, 5, r.stderr);
     assert.match(r.stderr, /key_url|absolute/i);
+    rmSync(tmp, { recursive: true, force: true });
   });
 });
 

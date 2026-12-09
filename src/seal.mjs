@@ -458,7 +458,20 @@ function runSealAll(args, deps) {
       return 5;
     }
     const outPath = defaultAttestationPath(project.repoRoot, abs, slugOpts(project));
+    const sidecarPath = join(dirname(abs), "colo.json");
+    let sidecarColo = null;
+    if (existsSync(sidecarPath)) {
+      try {
+        sidecarColo = JSON.parse(readFileSync(sidecarPath, "utf8"));
+      } catch (e) {
+        err(`INVALID: ${rel}: cannot parse sidecar colo.json: ${e.message}`);
+        return 5;
+      }
+    }
     let kind = kindOverride;
+    if (!kind && sidecarColo?.composition) {
+      kind = sidecarColo.composition;
+    }
     if (!kind && fromFm) {
       kind = kindFromFrontmatter(contentBytes.toString("utf8"), {
         field: fmField,
@@ -513,6 +526,7 @@ function runSealAll(args, deps) {
         if (
           prev?.payload?.subjects?.[0]?.digest?.value === digestHex &&
           prev?.payload?.colophon?.composition === kind &&
+          (!sidecarColo || jcs(prev?.payload?.colophon ?? null) === jcs({ ...sidecarColo, schema_version: "1" })) &&
           (!keysDocForCheck || checkAttestation({ attestation: prev, keysDoc: keysDocForCheck, contentBytes }).ok)
         ) {
           skipped++;
@@ -522,7 +536,43 @@ function runSealAll(args, deps) {
         /* re-seal */
       }
     }
-    let colophon = structuredClone(EXAMPLE_COLO[kind]);
+    // Resolve colophon without silently wiping custom ingredients/notes:
+    // sidecar <content-dir>/colo.json → existing colophon of matching
+    // composition → repo .innsigle/colo.json (matching composition) → default.
+    let colophon;
+    if (sidecarColo) {
+      colophon = structuredClone(sidecarColo);
+      if (kindOverride) colophon.composition = kindOverride;
+      colophon.schema_version = "1";
+    } else if (previous && previous.composition === kind && !kindOverride) {
+      colophon = structuredClone(previous);
+      colophon.schema_version = "1";
+    } else if (existsSync(project.coloPath)) {
+      let repoColo = null;
+      try {
+        repoColo = JSON.parse(readFileSync(project.coloPath, "utf8"));
+      } catch {
+        repoColo = null;
+      }
+      colophon =
+        repoColo && repoColo.composition === kind
+          ? { ...structuredClone(repoColo), schema_version: "1" }
+          : structuredClone(EXAMPLE_COLO[kind]);
+    } else {
+      colophon = structuredClone(EXAMPLE_COLO[kind]);
+    }
+    if (!colophon.composition || !Array.isArray(colophon.ingredients)) {
+      err(`INVALID: ${rel}: colophon schema invalid`);
+      return 5;
+    }
+    if (colophon.human_input !== undefined) {
+      try {
+        validateHumanInput(colophon.human_input);
+      } catch (e) {
+        err(`INVALID: ${rel}: colophon ${e.message}`);
+        return 5;
+      }
+    }
     if (auto) {
       try {
         const synced = syncProvenance({

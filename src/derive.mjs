@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { b64url, b64urlDecode, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
+import { b64url, b64urlDecode, checkKeyStatus, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
 import {
   PATHS,
   defaultAttestationPath,
@@ -94,7 +94,8 @@ export function checkDerivation({ att, keysDoc, roles, now }) {
   if (sb.key_id !== pl.issuer.key_id) return fail(5, "key_mismatch");
   const key = keysDoc?.keys?.find((k) => k.key_id === sb.key_id);
   if (!key) return fail(4, "unknown_key");
-  if (key.revoked_at) return fail(4, "revoked_key");
+  const keyStatus = checkKeyStatus(key, sb.signed_at || pl.issued_at);
+  if (!keyStatus.ok) return fail(4, keyStatus.reason);
   let ok = false;
   try {
     ok = verifyPayload(pl, b64urlDecode(sb.sig), b64urlDecode(key.public_key));

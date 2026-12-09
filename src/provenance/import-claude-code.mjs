@@ -14,6 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { redactEvents } from "./redact.mjs";
 import { transformAntigravityTranscriptText } from "./import-antigravity.mjs";
+import { EXTRA_HARNESS_IMPORTERS } from "./import-harnesses.mjs";
 
 export const SUMMARY_MAX = 120;
 
@@ -383,8 +384,11 @@ export function cmdProvenanceImport(args, deps = {}) {
   const exit = deps.exit || ((code) => process.exit(code));
 
   const harness = args[0];
-  if (harness !== "claude-code" && harness !== "antigravity") {
-    error("usage: innsigle provenance import claude-code|antigravity <transcript.jsonl> [--out journal.jsonl]");
+  const validHarnesses = new Set(["claude-code", "antigravity", ...Object.keys(EXTRA_HARNESS_IMPORTERS)]);
+  if (!validHarnesses.has(harness)) {
+    error(
+      `usage: innsigle provenance import ${[...validHarnesses].join("|")} <transcript> [--out journal.jsonl]`,
+    );
     return exit(EXIT.usage);
   }
   const transcriptPath = args[1];
@@ -411,7 +415,9 @@ export function cmdProvenanceImport(args, deps = {}) {
   const events =
     harness === "antigravity"
       ? transformAntigravityTranscriptText(text, { sessionId, transcriptPath })
-      : transformTranscriptText(text, { sessionId });
+      : harness === "claude-code"
+        ? transformTranscriptText(text, { sessionId })
+        : EXTRA_HARNESS_IMPORTERS[harness](text, { sessionId, transcriptPath });
   const body = journalToJsonl(events);
   if (out) {
     write(out, body);

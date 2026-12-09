@@ -1,0 +1,229 @@
+/**
+ * Client-side WebCrypto Ed25519 + SHA-256 verifier for Innsigle attestations.
+ * Runs entirely in the browser — zero dependencies, no server required.
+ */
+import { jcs } from "./canonical.mjs";
+
+const root = document.getElementById("innsigle-web-verifier");
+if (root) {
+  mount(root);
+}
+
+const ED25519_SPKI_PREFIX = new Uint8Array([
+  0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+]);
+
+function b64urlDecode(str) {
+  const s = String(str || "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+  const bin = atob(s + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function toHex(buf) {
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function sha256Bytes(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return new Uint8Array(digest);
+}
+
+async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }) {
+  const payload = attestation?.payload;
+  if (!payload?.innsigle || !Array.isArray(attestation?.signatures) || !attestation.signatures.length) {
+    return { ok: false, reason: "schema: missing payload or signatures" };
+  }
+  const sigBlock = attestation.signatures[0];
+  if (sigBlock.alg && sigBlock.alg !== "ed25519") {
+    return { ok: false, reason: `unsupported_alg: ${sigBlock.alg}` };
+  }
+  if (payload.issuer?.key_id && sigBlock.key_id !== payload.issuer.key_id) {
+    return { ok: false, reason: "key_mismatch: signature key_id differs from issuer.key_id" };
+  }
+  const key = (keysDoc?.keys || []).find((k) => k.key_id === sigBlock.key_id);
+  if (!key) return { ok: false, reason: `unknown_key: ${sigBlock.key_id}` };
+  if (key.revoked_at && key.revocation_reason !== "superseded") {
+    return { ok: false, reason: `revoked_key: revoked at ${key.revoked_at}` };
+  }
+
+  const subject = payload.subjects?.[0];
+  const contentHash = toHex(await sha256Bytes(contentBytes));
+  if (!subject?.digest?.value || subject.digest.value !== contentHash) {
+    return {
+      ok: false,
+      reason: `content_mismatch: expected ${subject?.digest?.value || "?"} got ${contentHash}`,
+    };
+  }
+
+  const rawPub = b64urlDecode(key.public_key);
+  if (rawPub.length !== 32) {
+    return { ok: false, reason: "bad_key: public_key must decode to 32 raw bytes" };
+  }
+  const spki = new Uint8Array(ED25519_SPKI_PREFIX.length + rawPub.length);
+  spki.set(ED25519_SPKI_PREFIX, 0);
+  spki.set(rawPub, ED25519_SPKI_PREFIX.length);
+
+  let cryptoKey;
+  try {
+    cryptoKey = await crypto.subtle.importKey("spki", spki, { name: "Ed25519" }, false, ["verify"]);
+  } catch (e) {
+    return {
+      ok: false,
+      reason: `browser WebCrypto Ed25519 unavailable (${e.message || e}); use the innsigle CLI`,
+    };
+  }
+
+  const canonicalBytes = new TextEncoder().encode(jcs(payload));
+  const payloadDigest = await sha256Bytes(canonicalBytes);
+  const sigBytes = b64urlDecode(sigBlock.sig);
+  const valid = await crypto.subtle.verify({ name: "Ed25519" }, cryptoKey, sigBytes, payloadDigest);
+  if (!valid) return { ok: false, reason: "bad_signature" };
+
+  return {
+    ok: true,
+    issuer: payload.issuer,
+    colophon: payload.colophon,
+    subject,
+    sigBlock,
+    keyRole: key.role || "signing",
+    reviews: Array.isArray(attestation.reviews) ? attestation.reviews : [],
+    contentHash,
+  };
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function mount(container) {
+  container.innerHTML = `
+    <h2>Verify in your browser</h2>
+    <p>Checks SHA-256 content bytes and the Ed25519 signature over RFC 8785 canonical JSON using WebCrypto. Nothing leaves your browser.</p>
+    <p>
+      <button type="button" id="wv-sample">Verify live sample</button>
+    </p>
+    <details>
+      <summary>Or verify custom files / pasted JSON</summary>
+      <div style="display:grid;gap:0.75rem;margin-top:0.75rem;">
+        <label>Attestation JSON
+          <textarea id="wv-att" rows="5" style="width:100%;font-family:monospace;"></textarea>
+        </label>
+        <label>Issuer keys.json (leave blank to fetch signed <code>issuer.key_url</code>)
+          <textarea id="wv-keys" rows="4" style="width:100%;font-family:monospace;"></textarea>
+        </label>
+        <label>Content file (exact bytes sealed)
+          <input type="file" id="wv-file" />
+        </label>
+        <label>Or paste exact content text
+          <textarea id="wv-content" rows="4" style="width:100%;font-family:monospace;"></textarea>
+        </label>
+        <p><button type="button" id="wv-run">Verify</button></p>
+      </div>
+    </details>
+    <div id="wv-result" aria-live="polite" style="margin-top:1rem;"></div>
+  `;
+
+  const resultEl = container.querySelector("#wv-result");
+
+  function renderResult(res) {
+    if (!res.ok) {
+      resultEl.innerHTML = `<div class="note" role="status"><strong>INVALID</strong> — ${escapeHtml(res.reason)}</div>`;
+      return;
+    }
+    const colo = res.colophon || {};
+    const ings = (colo.ingredients || [])
+      .map((i) => `${escapeHtml(i.name)}${i.role ? ` (${escapeHtml(i.role)})` : ""}`)
+      .join(" · ");
+    const hi =
+      colo.human_input && typeof colo.human_input.percent === "number"
+        ? `<dt>Human input</dt><dd>${escapeHtml(colo.human_input.percent)}% (declared, method ${escapeHtml(colo.human_input.method || "hi1")})</dd>`
+        : "";
+    const reviews = res.reviews.length
+      ? `<dt>Reviews</dt><dd>${res.reviews
+          .map((r) => escapeHtml(r?.payload?.review?.reviewer?.name || r?.payload?.issuer?.key_id || "reviewer"))
+          .join(", ")}</dd>`
+      : "";
+    const ev = colo.evidence?.totals
+      ? `<dt>Evidence</dt><dd>${escapeHtml(colo.evidence.schema)} — ${escapeHtml(colo.evidence.totals.units)} units</dd>`
+      : "";
+    resultEl.innerHTML = `
+      <div class="note" role="status">
+        <p><strong>Signature valid for these content bytes.</strong> Not a detector and not a truth guarantee.</p>
+        <dl>
+          <dt>Issuer</dt><dd>${escapeHtml(res.issuer.name)} <code>${escapeHtml(res.issuer.id)}</code></dd>
+          <dt>Signing key</dt><dd><code>${escapeHtml(res.sigBlock.key_id)}</code> (${escapeHtml(res.keyRole)} key)</dd>
+          <dt>Composition</dt><dd><strong>${escapeHtml(colo.composition)}</strong></dd>
+          ${ings ? `<dt>Ingredients</dt><dd>${ings}</dd>` : ""}
+          ${hi}
+          ${reviews}
+          ${ev}
+          <dt>SHA-256</dt><dd><code>${escapeHtml(res.contentHash)}</code></dd>
+        </dl>
+      </div>
+    `;
+  }
+
+  container.querySelector("#wv-sample").addEventListener("click", async () => {
+    resultEl.textContent = "Verifying live sample…";
+    try {
+      const base = new URL("../../sample/", window.location.href);
+      const [pageRes, attRes, keysRes] = await Promise.all([
+        fetch(new URL("index.html", base)),
+        fetch(new URL(".well-known/innsigle/claims/index.attestation.json", base)),
+        fetch(new URL(".well-known/innsigle/keys.json", base)),
+      ]);
+      if (!pageRes.ok || !attRes.ok || !keysRes.ok) {
+        throw new Error("could not fetch live sample artifacts");
+      }
+      const contentBytes = new Uint8Array(await pageRes.arrayBuffer());
+      const attestation = await attRes.json();
+      const keysDoc = await keysRes.json();
+      const res = await verifyAttestationInBrowser({ attestation, keysDoc, contentBytes });
+      renderResult(res);
+    } catch (e) {
+      renderResult({ ok: false, reason: e.message || String(e) });
+    }
+  });
+
+  container.querySelector("#wv-run").addEventListener("click", async () => {
+    resultEl.textContent = "Verifying…";
+    try {
+      const attRaw = container.querySelector("#wv-att").value.trim();
+      if (!attRaw) throw new Error("paste an attestation JSON first");
+      const attestation = JSON.parse(attRaw);
+      let keysDoc;
+      const keysRaw = container.querySelector("#wv-keys").value.trim();
+      if (keysRaw) {
+        keysDoc = JSON.parse(keysRaw);
+      } else {
+        const keyUrl = attestation?.payload?.issuer?.key_url;
+        if (!keyUrl) throw new Error("no keys.json provided and attestation has no issuer.key_url");
+        const kRes = await fetch(keyUrl);
+        if (!kRes.ok) throw new Error(`HTTP ${kRes.status} fetching ${keyUrl}`);
+        keysDoc = await kRes.json();
+      }
+      const fileInput = container.querySelector("#wv-file");
+      let contentBytes;
+      if (fileInput.files && fileInput.files[0]) {
+        contentBytes = new Uint8Array(await fileInput.files[0].arrayBuffer());
+      } else {
+        contentBytes = new TextEncoder().encode(container.querySelector("#wv-content").value);
+      }
+      const res = await verifyAttestationInBrowser({ attestation, keysDoc, contentBytes });
+      renderResult(res);
+    } catch (e) {
+      renderResult({ ok: false, reason: e.message || String(e) });
+    }
+  });
+}

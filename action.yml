@@ -1,0 +1,95 @@
+name: Innsigle Verify / Seal
+description: Verify Innsigle content seals, enforce human reviews, seal build-role outputs, or verify derived build trees.
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  mode:
+    description: "Action mode: verify | seal-build | verify-derived"
+    required: false
+    default: "verify"
+  require-review:
+    description: "For mode=verify: fail (exit 6) if any in-scope claim lacks a valid human review"
+    required: false
+    default: "false"
+  require-full-scope:
+    description: "For mode=verify with require-review: reject partial-scope reviews"
+    required: false
+    default: "false"
+  tree:
+    description: "For mode=verify-derived: built site directory containing .well-known/innsigle/"
+    required: false
+    default: "site"
+  source-root:
+    description: "For mode=verify-derived: repository root to check source drift against"
+    required: false
+    default: "."
+  cover:
+    description: "For mode=verify-derived: optional glob requiring every matching output to be derived"
+    required: false
+    default: ""
+  working-directory:
+    description: "Repository directory to run inside"
+    required: false
+    default: "."
+  bun-version:
+    description: "Bun version to install"
+    required: false
+    default: "1.4.5"
+  innsigle-version:
+    description: "npm version spec for innsigle (defaults to latest)"
+    required: false
+    default: "latest"
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Run Innsigle (${{ inputs.mode }})
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INNSIGLE_MODE: ${{ inputs.mode }}
+        INNSIGLE_REQUIRE_REVIEW: ${{ inputs.require-review }}
+        INNSIGLE_REQUIRE_FULL_SCOPE: ${{ inputs.require-full-scope }}
+        INNSIGLE_TREE: ${{ inputs.tree }}
+        INNSIGLE_SOURCE_ROOT: ${{ inputs.source-root }}
+        INNSIGLE_COVER: ${{ inputs.cover }}
+        INNSIGLE_VERSION: ${{ inputs.innsigle-version }}
+      run: |
+        set -euo pipefail
+        CMD=(bunx "innsigle@${INNSIGLE_VERSION}")
+        case "$INNSIGLE_MODE" in
+          verify)
+            ARGS=(verify --all)
+            if [ "$INNSIGLE_REQUIRE_REVIEW" = "true" ]; then
+              ARGS+=(--require-review)
+            fi
+            if [ "$INNSIGLE_REQUIRE_FULL_SCOPE" = "true" ]; then
+              ARGS+=(--require-full-scope)
+            fi
+            "${CMD[@]}" "${ARGS[@]}"
+            ;;
+          seal-build)
+            "${CMD[@]}" seal --all --role build
+            ;;
+          verify-derived)
+            ARGS=(verify --derived "$INNSIGLE_TREE")
+            if [ -n "$INNSIGLE_SOURCE_ROOT" ]; then
+              ARGS+=(--source-root "$INNSIGLE_SOURCE_ROOT")
+            fi
+            if [ -n "$INNSIGLE_COVER" ]; then
+              ARGS+=(--cover "$INNSIGLE_COVER")
+            fi
+            "${CMD[@]}" "${ARGS[@]}"
+            ;;
+          *)
+            echo "Unknown Innsigle mode: $INNSIGLE_MODE (expected verify | seal-build | verify-derived)" >&2
+            exit 1
+            ;;
+        esac

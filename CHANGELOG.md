@@ -1,5 +1,49 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Online verification & Web of Trust (ADR-003 D2/D5):** `innsigle verify` now
+  accepts `https://` URLs directly (discovering `.well-known/innsigle/` or
+  embedded `application/innsigle+json` and fetching `issuer.key_url`),
+  supports `--fetch-keys`, `--provenance <l2.json>`, and `--pin <key_id>` /
+  `--max-depth <n>` transitive endorsement-graph verification.
+- **Browser WebCrypto verifier** on `/use/verify/` (`verify-widget.js`), plus
+  profile builder upgrades (JSON import/re-edit, copy buttons, extra tools,
+  optional issuer discovery, inline validation).
+- **Non-1Password init & key lifecycle:** `innsigle init --local` (gitignored
+  local keys), `innsigle init --build-key` (ADR-004 split + endorsement),
+  `innsigle keys add|rotate|revoke|card`, retirement semantics (`retired_at` /
+  `revocation_reason: "superseded"`), and multi-author key derivation from
+  `--key` / `--op-ref`.
+- **Additional transcript importers & stronger redaction:** `codex`, `cursor`,
+  `gemini`, and `opencode` transcript importers (`innsigle provenance import`
+  and `sync`), plus expanded secret redaction (`sk-ant-*`, `sk-proj-*`,
+  `github_pat_*`, `gho_*`, `xox*`, `AIza*`, JWTs, Windows user paths).
+- **Ecosystem integrations:** Reusable composite GitHub Action (`action.yml`),
+  Astro and Eleventy/VitePress integration templates, and 256px PNG social mark
+  assets (`docs/sample/assets/marks/innsigle-*.png`).
+
+### Fixed
+
+- **`seal --all`** now respects `<content-dir>/colo.json`, `.innsigle/colo.json`,
+  and preserves existing custom colophons of matching composition when re-sealing
+  changed files.
+- **Hardened single-file `verify` & `sign`:** enforces `sig.key_id === payload.issuer.key_id`,
+  `alg === "ed25519"`, claim `type`, safe key/signature length checks,
+  `human_input` recomputation on verify, single-file `reviews[]` output,
+  `sign` private-key matching, and `--op-account` forwarding.
+- **Colophon renderers (microsite, Hugo, Quarto):** replaced the checkmark glyph
+  in Hugo and Quarto with the authentic Innsigle monogram (DESIGN.md), escaped
+  `</script>` in Hugo JSON embeds, and added rendering for `ingredients`,
+  `human_input`, `reviews[]`, `evidence`, and `attestation_key.frontmatter`.
+- **CI/Pages workflows & hygiene:** `ci.yml` no longer ignores `docs/**/*.md`;
+  `pages.yml` runs `site:publish` before build-key sealing; `doctor` scans
+  templates in pure Node without `grep` and scopes Hugo checks cleanly;
+  `endorse` supports `--subject-issuer-id` for cross-issuer endorsements;
+  `site-build.test.mjs` and CLI/provenance tests no longer dirty the repo.
+
 ## [0.8.0] — 2026-12-08
 
 The CLI runs on Bun. This is also the first tag for the work that landed after

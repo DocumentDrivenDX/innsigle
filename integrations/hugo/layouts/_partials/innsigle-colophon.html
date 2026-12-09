@@ -24,7 +24,23 @@
 {{- $rel := .Path }}
 {{- /* strings.Trim takes (input, cutset): the slug is the first argument */ -}}
 {{- $slug := strings.Trim ($rel | replaceRE `[^a-zA-Z0-9]+` "-") "-" }}
-{{- $claimRes := resources.Get (printf "innsigle/claims/%s.attestation.json" $slug) }}
+{{- /* Support stable front-matter document IDs (ADR-005 D5) when configured
+       via site.Params.innsigle.idParam (e.g. "ddx.id"), falling back to path slug. */ -}}
+{{- $claimRes := false }}
+{{- with site.Params.innsigle.idParam }}
+  {{- $val := $.Params }}
+  {{- range split . "." }}{{ if reflect.IsMap $val }}{{ $val = index $val . }}{{ else }}{{ $val = nil }}{{ end }}{{ end }}
+  {{- if and $val (printf "%v" $val) }}
+    {{- $idSlug := printf "id-%v" $val }}
+    {{- with resources.Get (printf "innsigle/claims/%s.attestation.json" $idSlug) }}
+      {{- $slug = $idSlug }}
+      {{- $claimRes = . }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- if not $claimRes }}
+  {{- $claimRes = resources.Get (printf "innsigle/claims/%s.attestation.json" $slug) }}
+{{- end }}
 {{- if not $claimRes }}
   {{- /* No claim for this page. Usually that is deliberate (an unsealed page),
          but it is also exactly what a broken assets/innsigle mount looks like:
@@ -35,6 +51,7 @@
   {{- end }}
 {{- else }}
 {{- $raw := $claimRes.Content }}
+{{- $jsonSafe := replace $raw "<" `\u003c` }}
 {{- $att := $raw | transform.Unmarshal }}
 {{- $payload := $att.payload }}
 {{- $subject := index $payload.subjects 0 }}
@@ -49,6 +66,9 @@
 {{- $colo := $payload.colophon }}
 {{- $issuer := $payload.issuer }}
 {{- $sig := index (default (slice dict) $att.signatures) 0 }}
+{{- $hi := $colo.human_input }}
+{{- $reviews := default (slice) $att.reviews }}
+{{- $evidence := $colo.evidence }}
 {{- /* key role and endorsement come from the issuer document, not the claim */ -}}
 {{- $keysDoc := dict }}
 {{- with resources.Get "innsigle/keys.json" }}{{ $keysDoc = .Content | transform.Unmarshal }}{{ end }}
@@ -64,16 +84,35 @@
 {{- $attHref := printf "%s.well-known/innsigle/claims/%s.attestation.json" $basePath $slug }}
 {{- $keysHref := printf "%s.well-known/innsigle/keys.json" $basePath }}
 <div class="innsigle-colophon" data-innsigle-slug="{{ $slug }}" data-innsigle-role="{{ $role }}" data-innsigle-composition="{{ $colo.composition }}">
-  <script type="application/innsigle+json">{{ $raw | safeHTML }}</script>
-  <details class="innsigle-seal">
+  <script type="application/innsigle+json">{{ $jsonSafe | safeHTML }}</script>
+  <details class="innsigle-seal{{ if $hi }} innsigle-seal--hi{{ end }}">
     <summary title="View Innsigle attestation">
       {{ partial "innsigle-glyph.html" . }}
-      <span>Innsigle seal: <strong>{{ $colo.composition | default "unknown" }}</strong> by {{ $issuer.name | default "unknown issuer" }}</span>
+      <span>Innsigle seal: <strong>{{ $colo.composition | default "unknown" }}</strong>{{- if $hi }} · <strong>{{ printf "%.0f" (float $hi.percent) }}% human input</strong>{{- end }} by {{ $issuer.name | default "unknown issuer" }}</span>
     </summary>
     <div class="innsigle-viewer">
       <p class="innsigle-covers">The signature covers the markdown source of this page, not these HTML bytes. This page quotes that seal; verify it against the source file.</p>
       <dl>
         <dt>Composition</dt><dd>{{ $colo.composition | default "unknown" }}</dd>
+        {{- with $colo.ingredients }}
+        <dt>Ingredients</dt><dd>{{ range $i, $ing := . }}{{ if $i }} · {{ end }}{{ $ing.name }}{{ with $ing.role }} ({{ . }}){{ end }}{{ end }}</dd>
+        {{- end }}
+        {{- with $hi }}
+        <dt>Human input</dt><dd>{{ printf "%.0f" (float .percent) }}% (method {{ .method | default "hi1" }}, declared from the maker's session journal)</dd>
+        {{- end }}
+        {{- range $reviews }}
+          {{- $rpl := .payload }}
+          {{- if and $rpl $rpl.review }}
+            {{- $rev := $rpl.review }}
+            {{- $who := $rev.reviewer.name | default $rev.reviewer.key_id }}
+            {{- $stale := ne (index $rpl.subjects 0).digest.value $subject.digest.value }}
+        <dt>Human review</dt><dd>{{ if $stale }}stale review{{ else }}reviewed{{ end }} by {{ $who }} ({{ $rev.scope | default "full" }}, {{ $rpl.issued_at }})</dd>
+          {{- end }}
+        {{- end }}
+        {{- with $evidence }}
+          {{- $tot := .totals }}
+        <dt>Evidence ledger</dt><dd>{{ .schema }} — {{ $tot.units }} units (declared; verify with <code>--evidence</code>)</dd>
+        {{- end }}
         <dt>Issuer</dt><dd>{{ $issuer.name }} <code>{{ $issuer.id }}</code></dd>
         <dt>Signing key</dt><dd><a href="{{ $issuer.key_url | default $keysHref }}"><code>{{ $issuer.key_id }}</code></a> ({{ $roleLabel }})</dd>
         <dt>Signed source</dt><dd><code>{{ $rel }}</code></dd>

@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { b64urlDecode, sha256Hex, verifyPayload } from "./crypto.mjs";
+import { b64urlDecode, checkKeyStatus, sha256Hex, verifyPayload } from "./crypto.mjs";
 import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
+import { validateHumanInput } from "./provenance/index.mjs";
 import {
   annotateReviews,
   reviewColumnWanted,
@@ -15,7 +16,7 @@ const SKIP_DIRS = new Set([".git", "node_modules", ".innsigle"]);
  * Verify an attestation document against an issuer keys document and
  * (optionally) content bytes. Pure check — no exits, no I/O.
  * @param {{ attestation: object, keysDoc: object, contentBytes?: Buffer }} p
- * @returns {{ ok: boolean, reason?: string }}
+ * @returns {{ ok: boolean, reason?: string, note?: string }}
  */
 export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   const payload = attestation?.payload;
@@ -23,9 +24,23 @@ export function checkAttestation({ attestation, keysDoc, contentBytes }) {
     return { ok: false, reason: "schema" };
   }
   const sigBlock = attestation.signatures[0];
+  if (sigBlock.alg && sigBlock.alg !== "ed25519") {
+    return { ok: false, reason: "unsupported_alg" };
+  }
+  if (payload.issuer?.key_id && sigBlock.key_id !== payload.issuer.key_id) {
+    return { ok: false, reason: "key_mismatch" };
+  }
   const key = keysDoc?.keys?.find((k) => k.key_id === sigBlock.key_id);
   if (!key) return { ok: false, reason: "unknown_key" };
-  if (key.revoked_at) return { ok: false, reason: "revoked_key" };
+  const keyStatus = checkKeyStatus(key, sigBlock.signed_at || payload.issued_at);
+  if (!keyStatus.ok) return { ok: false, reason: keyStatus.reason };
+  if (payload.colophon?.human_input !== undefined) {
+    try {
+      validateHumanInput(payload.colophon.human_input);
+    } catch {
+      return { ok: false, reason: "invalid_human_input" };
+    }
+  }
   if (contentBytes !== undefined) {
     const digest = sha256Hex(contentBytes);
     const subject = payload.subjects?.[0];
@@ -33,13 +48,16 @@ export function checkAttestation({ attestation, keysDoc, contentBytes }) {
       return { ok: false, reason: "content_mismatch" };
     }
   }
+  const pubRaw = b64urlDecode(key.public_key || "");
+  if (pubRaw.length !== 32) return { ok: false, reason: "bad_key" };
   let ok = false;
   try {
-    ok = verifyPayload(payload, b64urlDecode(sigBlock.sig), b64urlDecode(key.public_key));
+    ok = verifyPayload(payload, b64urlDecode(sigBlock.sig || ""), pubRaw);
   } catch {
     ok = false;
   }
-  return ok ? { ok: true } : { ok: false, reason: "bad_signature" };
+  if (!ok) return { ok: false, reason: "bad_signature" };
+  return keyStatus.note ? { ok: true, note: keyStatus.note } : { ok: true };
 }
 
 /**

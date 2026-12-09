@@ -97,6 +97,7 @@ describe("session provenance (FEAT-004 P1)", () => {
       assert.equal(r.status, 0, r.stderr);
     }
     assert.equal(sha256Hex(readFileSync(out1)), sha256Hex(readFileSync(out2)));
+    rmSync(tmp, { recursive: true, force: true });
   });
 
   it("CLI propose-colo attaches file-byte digest of L2", () => {
@@ -129,6 +130,7 @@ describe("session provenance (FEAT-004 P1)", () => {
     assert.equal(r.status, 0, r.stderr);
     const colo = JSON.parse(readFileSync(coloP, "utf8"));
     assert.equal(colo.provenance.digest.value, sha256Hex(readFileSync(l2p)));
+    rmSync(tmp, { recursive: true, force: true });
   });
 
   it("agent-provenance-driver fixture mode produces multi-agent colo", () => {
@@ -149,6 +151,7 @@ describe("session provenance (FEAT-004 P1)", () => {
     assert.ok(summary.models.includes("Codex"));
     const colo = JSON.parse(readFileSync(join(outDir, "colo.json"), "utf8"));
     assert.ok(colo.ingredients.length >= 3);
+    rmSync(outDir, { recursive: true, force: true });
   });
 });
 

@@ -17,6 +17,18 @@ export {
   transformAntigravityTranscriptText,
 } from "./import-antigravity.mjs";
 export {
+  detectExtraHarness,
+  EXTRA_HARNESS_IMPORTERS,
+  isCodexTranscript,
+  isCursorTranscript,
+  isGeminiCliTranscript,
+  isOpenCodeTranscript,
+  transformCodexTranscriptText,
+  transformCursorTranscriptText,
+  transformGeminiTranscriptText,
+  transformOpenCodeTranscriptText,
+} from "./import-harnesses.mjs";
+export {
   defaultAntigravityDirs,
   defaultTranscriptDir,
   findAntigravityTranscripts,

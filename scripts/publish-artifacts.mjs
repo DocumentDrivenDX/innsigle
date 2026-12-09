@@ -216,6 +216,26 @@ function renderGlossary() {
       term: "Maker profile",
       def: "A short public page listing a maker, links, and plain seals. The one URL for bios. Optional issuer discovery; not a cryptographic seal.",
     },
+    {
+      term: "Human-input measure (hi1)",
+      def: "Optional integer percent declared from the maker's own session journal (direction 25 · contribution 40 · review 35) with raw counts attached so any holder can recompute it. Never an AI detection score.",
+    },
+    {
+      term: "Review claim",
+      def: "Separate signed claim bound to exact content bytes stating an identified human read them. Signed by a human-role key only; never changes declared composition.",
+    },
+    {
+      term: "Derivation claim",
+      def: "Build-key-signed claim linking built output bytes to sealed source inputs, carrying embedded human reviews verbatim across a build.",
+    },
+    {
+      term: "Evidence ledger",
+      def: "External tool's per-unit record of what stands behind a document; Innsigle checks subject digest and recounted totals and signs the summary without issuing a truth verdict.",
+    },
+    {
+      term: "Key endorsement",
+      def: "Signed statement by one issuer key recognizing another key (such as a human key endorsing a CI build key or a peer issuer in a web of trust).",
+    },
   ];
   const lines = [
     "---",

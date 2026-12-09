@@ -41,9 +41,12 @@ export function runEndorse(args, deps = {}) {
   }
   const subjectKeyId = arg(args, "--subject-key-id");
   const subjectKeyUrl = arg(args, "--subject-key-url") || project.config.issuer.key_url;
+  const sameIssuer = subjectKeyUrl === project.config.issuer.key_url;
+  const subjectIssuerId =
+    arg(args, "--subject-issuer-id") || (sameIssuer ? project.config.issuer.id : undefined);
   if (!subjectKeyId) {
     err("Usage: innsigle endorse --subject-key-id <ed25519:…> [--subject-key-url <url>]");
-    err("                     [--purpose build-signing] [--level full] [--key <pem>]");
+    err("                     [--subject-issuer-id <id>] [--purpose build-signing] [--level full] [--key <pem>]");
     return EXIT.usage;
   }
   if (!/^ed25519:[0-9a-f]{32}$/.test(subjectKeyId)) {
@@ -61,11 +64,19 @@ export function runEndorse(args, deps = {}) {
     return EXIT.badSchema;
   }
 
-  const human = project.config.keys?.human;
+  let loaded;
+  try {
+    loaded = deps.loadKey
+      ? { pem: deps.loadKey(args, project), keyId: project.config.keys?.human?.key_id || project.config.issuer.key_id }
+      : loadPrivateKeyForRole(args, project, "human");
+  } catch (e) {
+    err(`INVALID: ${e.message}`);
+    return EXIT.usage;
+  }
   const issuer = {
     id: project.config.issuer.id,
     name: project.config.issuer.name,
-    key_id: human?.key_id || project.config.issuer.key_id,
+    key_id: loaded.keyId,
     key_url: project.config.issuer.key_url,
   };
   const payload = {
@@ -76,22 +87,13 @@ export function runEndorse(args, deps = {}) {
     endorsement: {
       subject_key_id: subjectKeyId,
       subject_key_url: subjectKeyUrl,
-      subject_issuer_id: project.config.issuer.id,
+      ...(subjectIssuerId ? { subject_issuer_id: subjectIssuerId } : {}),
       level: arg(args, "--level") || "full",
       purpose: arg(args, "--purpose") || "build-signing",
     },
   };
 
-  let pem;
-  try {
-    pem = (deps.loadKey || ((a, p) => loadPrivateKeyForRole(a, p, "human").pem))(
-      args,
-      project,
-    );
-  } catch (e) {
-    err(`INVALID: ${e.message}`);
-    return EXIT.usage;
-  }
+  const pem = loaded.pem;
   const sig = signPayload(payload, pem);
   const attestation = {
     payload,

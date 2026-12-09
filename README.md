@@ -56,21 +56,35 @@ innsigle                  # prints usage (exit 1)
 innsigle colo example --kind model-primary
 ```
 
-## Quick start (repo house key + 1Password)
+## Quick start (local key or 1Password)
 
-One-time per repo. Requires the [1Password CLI](https://developer.1password.com/docs/cli/get-started/) (`op`) signed in.
+One-time per repo. Choose local gitignored key custody (`--local`, no external
+tools needed) or 1Password custody (`--onepassword`, requires the
+[1Password CLI](https://developer.1password.com/docs/cli/get-started/) `op`).
+Add `--build-key` to also mint and endorse a CI build key (ADR-004):
 
 ```bash
 cd your-site-repo
-innsigle init --onepassword --site-url https://example.com
+innsigle init --local --site-url https://example.com --build-key
+# or with 1Password:
+innsigle init --onepassword --site-url https://example.com --build-key
 ```
 
 This writes **only** under **`.innsigle/`** (Innsigle does not guess Quarto/Hugo/etc.):
 
-1. Ed25519 house key → **private** half in 1Password (Secure Note)
-2. **`.innsigle/config.json`** — fingerprint, `key_url`, `op://…` ref (commit-safe)
+1. Ed25519 house key → gitignored `.innsigle/keys/` (`--local`) or 1Password Secure Note (`--onepassword`)
+2. **`.innsigle/config.json`** — fingerprint, `key_url`, custody ref (commit-safe)
 3. **`.innsigle/public/keys.json`** — public issuer document to publish
 4. **`.innsigle/AGENTS.md`** — how agents should copy that tree into a site build
+
+Key lifecycle commands:
+
+```bash
+innsigle keys add --generate --role human --reviewer   # add a second author / reviewer key
+innsigle keys rotate --role human                      # mint new key; marks old key retired_at
+innsigle keys revoke --key-id ed25519:… --reason compromised
+innsigle keys card                                     # social bio issuer card (ADR-003 D7)
+```
 
 **Your** build (or an agent following `AGENTS.md`) must publish:
 
@@ -199,15 +213,16 @@ built to write one. Format: CONTRACT-001 v1.3.
 Your Claude Code and Google Antigravity transcripts already record who wrote what.
 `innsigle provenance sync <content-file>` finds the repo's transcripts across
 Claude Code (`~/.claude/projects/<cwd with every non-alphanumeric character → "-">/`,
-e.g. `/home/erik/my.site` → `-home-erik-my-site`) and Antigravity
+e.g. `/home/erik/my.site` → `-home-erik-my-site`), Antigravity
 (`~/.gemini/antigravity*/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`),
+and imported sessions from Codex, Cursor, Gemini CLI, and OpenCode,
 following the file through `git mv` renames and counting shell heredoc
 writes such as `cat > file <<'EOF'` alongside `Write`/`Edit`/`write_file`/`edit_file`.
 It imports every session whose file writes touched the content file — summaries
 and counts only, never message bodies — merges them, and writes
-`.innsigle/provenance/<slug>.l2.json`. Pass `--harness claude-code|antigravity`
-to restrict to one harness. Re-running after more conversation folds in new
-sessions; the provenance accumulates.
+`.innsigle/provenance/<slug>.l2.json`. Pass `--harness claude-code|antigravity|codex|cursor|gemini|opencode`
+to restrict to one harness, or run `innsigle provenance import <harness> <file>`.
+Re-running after more conversation folds in new sessions; the provenance accumulates.
 
 `innsigle seal <file> --auto` runs that sync, prints the proposed colophon
 (composition, ingredients, prompt count, and — when transcripts carry char
@@ -247,21 +262,30 @@ see [`skills/innsigle-seal/`](skills/innsigle-seal/README.md):
 
 ## Verify the live sample
 
+Verify a live URL directly (discovers the attestation and fetches the signed `issuer.key_url`, or pass `--pin <key_id>` for ADR-003 Web of Trust checks):
+
 ```bash
-# with CLI installed
-curl -sL -o page.html https://documentdrivendx.github.io/innsigle/sample/
-curl -sL -o att.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/claims/index.attestation.json
-curl -sL -o keys.json https://documentdrivendx.github.io/innsigle/sample/.well-known/innsigle/keys.json
-innsigle verify --attestation att.json --content page.html --keys keys.json
+innsigle verify https://documentdrivendx.github.io/innsigle/sample/
 ```
 
-From a clone without install:
+Or use the [in-browser WebCrypto verifier](https://documentdrivendx.github.io/innsigle/use/verify/) — or verify offline from a clone:
 
 ```bash
 bun src/cli.mjs verify \
   --attestation docs/sample/.well-known/innsigle/claims/index.attestation.json \
   --content docs/sample/index.html \
   --keys docs/sample/.well-known/innsigle/keys.json
+```
+
+## GitHub Action
+
+Use the reusable composite action (`action.yml`) in CI:
+
+```yaml
+- uses: DocumentDrivenDX/innsigle@main
+  with:
+    mode: verify # verify | seal-build | verify-derived
+    require-review: "false"
 ```
 
 ## Docs
@@ -271,7 +295,9 @@ bun src/cli.mjs verify \
 | Install + CLI | [Use → CLI](https://documentdrivendx.github.io/innsigle/use/cli/) |
 | Walkthroughs | [Use](https://documentdrivendx.github.io/innsigle/use/) |
 | Claim/CLI contract | [CONTRACT-001](https://documentdrivendx.github.io/innsigle/reference/artifacts/contracts/contract-001-claim-and-cli/) |
+| Hugo integration | [`integrations/hugo/README.md`](integrations/hugo/README.md) |
 | Quarto integration | [`integrations/quarto/README.md`](integrations/quarto/README.md) |
+| Astro / Eleventy / VitePress | [`integrations/astro/README.md`](integrations/astro/README.md), [`integrations/eleventy/README.md`](integrations/eleventy/README.md) |
 | Agent sealing skill | [`skills/innsigle-seal/`](skills/innsigle-seal/README.md) |
 | Golden crypto vectors | [`tests/vectors/`](tests/vectors/) |
 

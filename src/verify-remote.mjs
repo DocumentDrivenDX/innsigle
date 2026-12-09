@@ -1,0 +1,347 @@
+/**
+ * Online verification & ADR-003 Web of Trust (D2 + D5).
+ *
+ * - Fetches remote content, embedded `application/innsigle+json` attestations,
+ *   or `.well-known/innsigle/claims/...` documents when `innsigle verify` is
+ *   given an http(s):// URL.
+ * - Fetches issuer keys directly from the signed `payload.issuer.key_url`
+ *   (ADR-003 D2) when `--keys` is an http(s) URL or omitted in remote mode.
+ * - Performs bounded BFS from a caller's `--pin` set over signed
+ *   `key-endorsement` edges (ADR-003 D5, default maxDepth=3, cycle-safe).
+ */
+import { readFileSync } from "node:fs";
+import { b64urlDecode, checkKeyStatus, verifyPayload } from "./crypto.mjs";
+import { ENDORSEMENT_TYPE, loadEndorsements } from "./review.mjs";
+
+export function isHttpUrl(value) {
+  return typeof value === "string" && /^https?:\/\//i.test(value);
+}
+
+/**
+ * Fetch raw bytes with a timeout.
+ * @param {string} url
+ * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number }} [opts]
+ * @returns {Promise<Buffer>}
+ */
+export async function fetchBytes(url, opts = {}) {
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  if (typeof fetchFn !== "function") {
+    throw new Error("fetch is not available in this runtime");
+  }
+  const timeoutMs = opts.timeoutMs ?? 15000;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(url, {
+      redirect: "follow",
+      signal: ac.signal,
+      headers: { Accept: "*/*" },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} fetching ${url}`);
+    }
+    const ab = await res.arrayBuffer();
+    return Buffer.from(ab);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetch and parse JSON from an http(s) URL.
+ * @param {string} url
+ * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number }} [opts]
+ */
+export async function fetchJson(url, opts = {}) {
+  const buf = await fetchBytes(url, opts);
+  try {
+    return JSON.parse(buf.toString("utf8"));
+  } catch {
+    throw new Error(`invalid JSON from ${url}`);
+  }
+}
+
+/**
+ * Extract the first embedded `<script type="application/innsigle+json">` JSON
+ * attestation from an HTML document, if present.
+ * @param {string} html
+ * @returns {object | null}
+ */
+export function extractEmbeddedAttestation(html) {
+  const m = String(html || "").match(
+    /<script\b[^>]*\btype=["']application\/innsigle\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+  );
+  if (!m) return null;
+  try {
+    return JSON.parse(m[1].trim());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Candidate `.well-known/innsigle/claims/...` URLs for a fetched page URL.
+ * Mirrors the sample layout (`/sample/` -> `/sample/.well-known/innsigle/claims/index.attestation.json`)
+ * as well as root-level well-known paths.
+ * @param {string} pageUrl
+ * @returns {string[]}
+ */
+export function candidateAttestationUrls(pageUrl) {
+  const u = new URL(pageUrl);
+  const out = [];
+  const pathname = u.pathname || "/";
+  const baseDir = pathname.endsWith("/")
+    ? pathname
+    : pathname.slice(0, pathname.lastIndexOf("/") + 1);
+  const file = pathname.endsWith("/")
+    ? "index"
+    : pathname.slice(pathname.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") || "index";
+  const slug = (pathname.replace(/^\/+/, "") || "index")
+    .replace(/\/$/, "/index")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  out.push(`${u.origin}${baseDir}.well-known/innsigle/claims/${file}.attestation.json`);
+  if (slug && slug !== file) {
+    out.push(`${u.origin}${baseDir}.well-known/innsigle/claims/${slug}.attestation.json`);
+  }
+  if (baseDir !== "/") {
+    out.push(`${u.origin}/.well-known/innsigle/claims/${slug || file}.attestation.json`);
+    out.push(`${u.origin}/.well-known/innsigle/claims/${file}.attestation.json`);
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * Load content bytes, attestation JSON, and keys JSON when one or more inputs
+ * are remote http(s) URLs (or `--fetch-keys` is set).
+ *
+ * @param {{
+ *   contentArg?: string,
+ *   attArg?: string,
+ *   keysArg?: string,
+ *   fetchKeys?: boolean,
+ *   fetchImpl?: typeof fetch,
+ * }} opts
+ * @returns {Promise<{
+ *   contentBytes: Buffer,
+ *   attestation: object,
+ *   keysDoc: object,
+ *   embeddedSourceSeal?: boolean,
+ * }>}
+ */
+export async function loadRemoteVerifyInputs(opts) {
+  const { contentArg, attArg, keysArg, fetchKeys, fetchImpl } = opts;
+  if (!contentArg) {
+    throw new Error("verify requires a content file or http(s) URL");
+  }
+  const contentBytes = isHttpUrl(contentArg)
+    ? await fetchBytes(contentArg, { fetchImpl })
+    : readFileSync(contentArg);
+
+  let attestation = null;
+  let embeddedSourceSeal = false;
+  if (attArg) {
+    attestation = isHttpUrl(attArg)
+      ? await fetchJson(attArg, { fetchImpl })
+      : JSON.parse(readFileSync(attArg, "utf8"));
+  } else if (isHttpUrl(contentArg)) {
+    // Try well-known attestation URLs first (exact bytes match, e.g. live sample),
+    // then fall back to embedded <script type="application/innsigle+json">.
+    for (const candidate of candidateAttestationUrls(contentArg)) {
+      try {
+        attestation = await fetchJson(candidate, { fetchImpl });
+        if (attestation?.payload && attestation?.signatures) break;
+        attestation = null;
+      } catch {
+        /* try next candidate */
+      }
+    }
+    if (!attestation) {
+      const embedded = extractEmbeddedAttestation(contentBytes.toString("utf8"));
+      if (embedded) {
+        attestation = embedded;
+        embeddedSourceSeal = true;
+      }
+    }
+    if (!attestation) {
+      throw new Error(
+        `could not discover attestation for ${contentArg} (pass --attestation <file|url>)`,
+      );
+    }
+  } else {
+    throw new Error("missing --attestation");
+  }
+
+  let keysDoc = null;
+  if (keysArg) {
+    keysDoc = isHttpUrl(keysArg)
+      ? await fetchJson(keysArg, { fetchImpl })
+      : JSON.parse(readFileSync(keysArg, "utf8"));
+  } else if (isHttpUrl(contentArg) || isHttpUrl(attArg) || fetchKeys) {
+    const keyUrl = attestation?.payload?.issuer?.key_url;
+    if (!keyUrl || !isHttpUrl(keyUrl)) {
+      throw new Error(
+        `cannot fetch issuer keys: payload.issuer.key_url is not an http(s) URL (${keyUrl || "missing"})`,
+      );
+    }
+    keysDoc = await fetchJson(keyUrl, { fetchImpl });
+  } else {
+    throw new Error("missing --keys (or pass --fetch-keys to load signed issuer.key_url)");
+  }
+
+  return { contentBytes, attestation, keysDoc, embeddedSourceSeal };
+}
+
+/**
+ * Verify a single key-endorsement attestation against its endorser's keysDoc.
+ * @param {object} att
+ * @param {object} endorserKeysDoc
+ * @returns {{ ok: boolean, endorserKeyId?: string, subjectKeyId?: string, subjectKeyUrl?: string, level?: string, purpose?: string }}
+ */
+export function verifyEndorsementAttestation(att, endorserKeysDoc) {
+  const pl = att?.payload;
+  if (!pl || pl.type !== ENDORSEMENT_TYPE || !att?.signatures?.length) return { ok: false };
+  const sb = att.signatures[0];
+  if (!sb || (sb.alg && sb.alg !== "ed25519") || sb.key_id !== pl.issuer?.key_id) {
+    return { ok: false };
+  }
+  const key = endorserKeysDoc?.keys?.find((k) => k.key_id === sb.key_id);
+  if (!key) return { ok: false };
+  if (!checkKeyStatus(key, sb.signed_at || pl.issued_at).ok) return { ok: false };
+  const pubRaw = b64urlDecode(key.public_key || "");
+  if (pubRaw.length !== 32) return { ok: false };
+  let valid = false;
+  try {
+    valid = verifyPayload(pl, b64urlDecode(sb.sig || ""), pubRaw);
+  } catch {
+    valid = false;
+  }
+  if (!valid) return { ok: false };
+  const e = pl.endorsement;
+  if (!e?.subject_key_id || e.level === "unknown") return { ok: false };
+  return {
+    ok: true,
+    endorserKeyId: sb.key_id,
+    subjectKeyId: e.subject_key_id,
+    subjectKeyUrl: e.subject_key_url,
+    level: e.level || "full",
+    purpose: e.purpose || "seal-recognition",
+  };
+}
+
+/**
+ * ADR-003 D5 normative Web of Trust BFS check from a verifier's pin set.
+ *
+ * Accepts local endorsements (from `.innsigle/public/endorsements/` or passed
+ * directly) and optionally fetches remote endorsement attestations referenced
+ * in issuer documents when `fetchImpl` / `allowRemote` is enabled.
+ *
+ * @param {{
+ *   targetKeyId: string,
+ *   targetKeyUrl?: string,
+ *   pins: string[],
+ *   maxDepth?: number,
+ *   keysDocs?: object[],
+ *   localEndorsementDirs?: string[],
+ *   endorsements?: object[],
+ *   allowRemote?: boolean,
+ *   fetchImpl?: typeof fetch,
+ * }} opts
+ * @returns {Promise<{ recognized: boolean, mode: "direct" | "transitive" | "unrecognized", path: string[] }>}
+ */
+export async function checkTrustPath(opts) {
+  const {
+    targetKeyId,
+    pins = [],
+    maxDepth = 3,
+    keysDocs = [],
+    localEndorsementDirs = [],
+    endorsements = [],
+    allowRemote = false,
+    fetchImpl,
+  } = opts;
+  const pinSet = new Set(pins.filter(Boolean));
+  if (!pinSet.size) {
+    return { recognized: false, mode: "unrecognized", path: [] };
+  }
+  if (pinSet.has(targetKeyId)) {
+    return { recognized: true, mode: "direct", path: [targetKeyId] };
+  }
+
+  // Index known keysDocs by key_id for signature verification of endorsers.
+  const keysByKeyId = new Map();
+  const keysDocsByUrl = new Map();
+  const registerKeysDoc = (doc, url) => {
+    if (!doc?.keys) return;
+    if (url) keysDocsByUrl.set(url, doc);
+    for (const k of doc.keys) {
+      if (k?.key_id) keysByKeyId.set(k.key_id, doc);
+    }
+  };
+  for (const doc of keysDocs) registerKeysDoc(doc);
+
+  // Collect endorsement attestations (local + explicit + remote index fetch).
+  const allAtts = [...endorsements, ...loadEndorsements(localEndorsementDirs)];
+  if (allowRemote) {
+    const fetchedUrls = new Set();
+    for (const doc of keysDocs) {
+      for (const entry of doc?.endorsements || []) {
+        const attUrl = entry?.attestation_url;
+        if (!attUrl || !isHttpUrl(attUrl) || fetchedUrls.has(attUrl)) continue;
+        fetchedUrls.add(attUrl);
+        try {
+          const att = await fetchJson(attUrl, { fetchImpl });
+          allAtts.push(att);
+        } catch {
+          /* ignore unreachable remote endorsement */
+        }
+      }
+    }
+  }
+
+  // Build adjacency list: endorserKeyId -> [{ subjectKeyId, subjectKeyUrl }]
+  const edges = new Map();
+  for (const att of allAtts) {
+    const endorserId = att?.payload?.issuer?.key_id;
+    const endorserUrl = att?.payload?.issuer?.key_url;
+    if (!endorserId) continue;
+    let doc = keysByKeyId.get(endorserId) || (endorserUrl ? keysDocsByUrl.get(endorserUrl) : null);
+    if (!doc && allowRemote && isHttpUrl(endorserUrl)) {
+      try {
+        doc = await fetchJson(endorserUrl, { fetchImpl });
+        registerKeysDoc(doc, endorserUrl);
+      } catch {
+        doc = null;
+      }
+    }
+    if (!doc) continue;
+    const verified = verifyEndorsementAttestation(att, doc);
+    if (!verified.ok) continue;
+    if (!edges.has(verified.endorserKeyId)) edges.set(verified.endorserKeyId, []);
+    edges.get(verified.endorserKeyId).push(verified);
+  }
+
+  // BFS from pinSet up to maxDepth hops, rejecting cycles.
+  const queue = [];
+  const visited = new Set();
+  for (const p of pinSet) {
+    queue.push({ keyId: p, path: [p], depth: 0 });
+    visited.add(p);
+  }
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur.depth >= maxDepth) continue;
+    for (const edge of edges.get(cur.keyId) || []) {
+      const next = edge.subjectKeyId;
+      if (visited.has(next)) continue;
+      const nextPath = [...cur.path, next];
+      if (next === targetKeyId) {
+        return { recognized: true, mode: "transitive", path: nextPath };
+      }
+      visited.add(next);
+      queue.push({ keyId: next, path: nextPath, depth: cur.depth + 1 });
+    }
+  }
+
+  return { recognized: false, mode: "unrecognized", path: [] };
+}

@@ -1,0 +1,101 @@
+---
+/**
+ * Innsigle colophon component for Astro.
+ *
+ * Reads the matching claim from `.innsigle/public/claims/` at build time,
+ * re-hashes the source file bytes, and renders a colophon ONLY when the
+ * SHA-256 still matches (so edited-but-unsealed pages never display a stale seal).
+ *
+ * Props:
+ *   - sourcePath: repo-relative path to the content source (e.g. "src/content/docs/guide.md")
+ *   - basePath: optional site base path (defaults to import.meta.env.BASE_URL)
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface Props {
+  sourcePath: string;
+  basePath?: string;
+}
+
+const { sourcePath, basePath = import.meta.env.BASE_URL || "/" } = Astro.props;
+const root = process.cwd();
+const slug = sourcePath.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const claimPath = join(root, ".innsigle/public/claims", `${slug}.attestation.json`);
+const srcPath = join(root, sourcePath);
+
+let att: any = null;
+let raw = "";
+let keysDoc: any = null;
+
+if (existsSync(claimPath) && existsSync(srcPath)) {
+  try {
+    raw = readFileSync(claimPath, "utf8");
+    const parsed = JSON.parse(raw);
+    const claimed = parsed?.payload?.subjects?.[0]?.digest?.value;
+    const actual = createHash("sha256").update(readFileSync(srcPath)).digest("hex");
+    if (claimed && claimed === actual) {
+      att = parsed;
+      const keysPath = join(root, ".innsigle/public/keys.json");
+      if (existsSync(keysPath)) keysDoc = JSON.parse(readFileSync(keysPath, "utf8"));
+    }
+  } catch {
+    att = null;
+  }
+}
+
+const payload = att?.payload;
+const colo = payload?.colophon || {};
+const issuer = payload?.issuer || {};
+const subject = payload?.subjects?.[0] || {};
+const sig = att?.signatures?.[0] || {};
+const keyMeta = (keysDoc?.keys || []).find((k: any) => k.key_id === issuer.key_id);
+const role = keyMeta?.role || "";
+const roleLabel = role === "build" ? "build key" : role === "human" ? "human key" : "signing key";
+const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+const attHref = `${prefix}.well-known/innsigle/claims/${slug}.attestation.json`;
+const keysHref = `${prefix}.well-known/innsigle/keys.json`;
+const jsonSafe = raw.replace(/</g, "\\u003c");
+---
+
+{att && (
+  <div class="innsigle-colophon" data-innsigle-slug={slug} data-innsigle-role={role} data-innsigle-composition={colo.composition}>
+    <script type="application/innsigle+json" set:html={jsonSafe} />
+    <details class="innsigle-seal">
+      <summary title="View Innsigle attestation">
+        <svg class="innsigle-glyph" viewBox="0 0 64 64" width="16" height="16" aria-hidden="true">
+          <circle cx="32" cy="32" r="29" fill="none" stroke="currentColor" stroke-width="4" />
+          <circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" />
+          <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+            <path d="M32 15 V47" /><path d="M23 22.5 L32 15 L41 22.5" /><path d="M24 30.5 H40" /><path d="M26 38.5 H38" />
+          </g>
+        </svg>
+        <span>
+          Innsigle seal: <strong>{colo.composition || "unknown"}</strong>
+          {colo.human_input?.percent !== undefined && <> · <strong>{colo.human_input.percent}% human input</strong></>}
+          {" "}by {issuer.name || "unknown issuer"} ({roleLabel})
+        </span>
+      </summary>
+      <div class="innsigle-viewer">
+        <p class="innsigle-covers">The signature covers the markdown source of this page, not these HTML bytes.</p>
+        <dl>
+          <dt>Composition</dt><dd>{colo.composition}</dd>
+          {Array.isArray(colo.ingredients) && colo.ingredients.length > 0 && (
+            <>
+              <dt>Ingredients</dt>
+              <dd>{colo.ingredients.map((i: any) => `${i.name}${i.role ? ` (${i.role})` : ""}`).join(" · ")}</dd>
+            </>
+          )}
+          <dt>Issuer</dt><dd>{issuer.name} <code>{issuer.id}</code></dd>
+          <dt>Signing key</dt><dd><a href={issuer.key_url || keysHref}><code>{issuer.key_id}</code></a> ({roleLabel})</dd>
+          <dt>Signed source</dt><dd><code>{sourcePath}</code></dd>
+          <dt>Signed</dt><dd>{sig.signed_at || payload?.issued_at || "unknown"}</dd>
+          <dt>Content digest</dt><dd><code>{subject.digest?.alg}:{subject.digest?.value?.slice(0, 8)}…{subject.digest?.value?.slice(-8)}</code></dd>
+        </dl>
+        <p class="innsigle-trust">The signature is not a detector and not a truth guarantee.</p>
+        <p class="innsigle-links"><a href={attHref}>attestation file</a> · <a href={keysHref}>issuer keys</a></p>
+      </div>
+    </details>
+  </div>
+)}

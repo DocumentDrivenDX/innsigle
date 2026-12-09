@@ -3,6 +3,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { publicKeyFromPrivatePem } from "./crypto.mjs";
 import { readPrivateKeyPem } from "./onepassword.mjs";
 
 function arg(args, name) {
@@ -25,12 +26,15 @@ export function loadPrivateKeyForRole(args, project, role) {
   const envName = role === "build" ? "INNSIGLE_BUILD_KEY" : "INNSIGLE_HUMAN_KEY";
   const envVal = process.env[envName];
   let pem;
+  let explicitSource = false;
   const keyFlag = arg(args, "--key");
   const flagRole = arg(args, "--role") || "human";
   if (keyFlag && flagRole === role) {
     pem = readFileSync(resolve(project.repoRoot, keyFlag), "utf8");
+    explicitSource = true;
   } else if (envVal && String(envVal).includes("BEGIN")) {
     pem = String(envVal);
+    explicitSource = true;
   } else if (slot.signing_key) {
     const abs = resolve(project.repoRoot, slot.signing_key);
     if (!existsSync(abs)) throw new Error(`${role} signing key missing: ${slot.signing_key}`);
@@ -40,8 +44,12 @@ export function loadPrivateKeyForRole(args, project, role) {
     if (!existsSync(abs)) throw new Error(`signing key missing: ${cfg.signing_key}`);
     pem = readFileSync(abs, "utf8");
   } else if (role === "human") {
-    const ref = arg(args, "--op-ref") || slot.onepassword || cfg.onepassword?.private_key_ref;
-    if (ref) pem = readPrivateKeyPem(ref, { account: arg(args, "--op-account") });
+    const opRefFlag = arg(args, "--op-ref");
+    const ref = opRefFlag || slot.onepassword || cfg.onepassword?.private_key_ref;
+    if (ref) {
+      pem = readPrivateKeyPem(ref, { account: arg(args, "--op-account") });
+      if (opRefFlag) explicitSource = true;
+    }
   }
   if (!pem && role === "build" && !cfg.keys?.build) {
     // Legacy single-key houses: the human key still seals model-primary.
@@ -51,14 +59,28 @@ export function loadPrivateKeyForRole(args, project, role) {
     throw new Error(
       role === "build"
         ? "no build key: set INNSIGLE_BUILD_KEY or keys.build.signing_key"
-        : "no human key: keys.human.signing_key, signing_key, or innsigle init --onepassword",
+        : "no human key: keys.human.signing_key, signing_key, or innsigle init --local / --onepassword",
     );
   }
-  const keyId =
-    slot.key_id ||
-    (role === "human" ? cfg.issuer?.key_id : undefined);
+  // Multi-author & mismatch safety: derive the real key_id from the loaded
+  // PEM so another team member passing --key / --op-ref / INNSIGLE_HUMAN_KEY
+  // signs under their own key_id without editing .innsigle/config.json.
+  let derivedKeyId = null;
+  try {
+    derivedKeyId = publicKeyFromPrivatePem(pem).keyId;
+  } catch {
+    derivedKeyId = null;
+  }
+  const configuredKeyId =
+    slot.key_id || (role === "human" ? cfg.issuer?.key_id : undefined);
+  const keyId = explicitSource && derivedKeyId ? derivedKeyId : configuredKeyId || derivedKeyId;
   if (!keyId) {
     throw new Error(`keys.${role}.key_id missing in .innsigle/config.json`);
+  }
+  if (!explicitSource && derivedKeyId && configuredKeyId && derivedKeyId !== configuredKeyId) {
+    throw new Error(
+      `${role} private key mismatch: loaded key is ${derivedKeyId}, config expects ${configuredKeyId}`,
+    );
   }
   return { pem, keyId };
 }

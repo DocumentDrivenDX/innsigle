@@ -26,6 +26,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../crypto.mjs";
 import { attestationSlug, DIR_NAME, loadProject } from "../config.mjs";
 import { transformTranscriptText } from "./import-claude-code.mjs";
@@ -33,11 +34,21 @@ import {
   isAntigravityTranscript,
   transformAntigravityTranscriptText,
 } from "./import-antigravity.mjs";
+import { detectExtraHarness, EXTRA_HARNESS_IMPORTERS } from "./import-harnesses.mjs";
 import { redactText } from "./redact.mjs";
 import { mergeJournals } from "./journal.mjs";
 import { buildProvenance } from "./build.mjs";
 
-const HARNESSES = new Set(["auto", "claude-code", "antigravity"]);
+const HARNESSES = new Set(["auto", "claude-code", "antigravity", ...Object.keys(EXTRA_HARNESS_IMPORTERS)]);
+
+function pkgVersion() {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    return JSON.parse(readFileSync(join(here, "../../package.json"), "utf8")).version || "0.8.0";
+  } catch {
+    return "0.8.0";
+  }
+}
 
 /**
  * Default Claude Code transcript directory for a working directory:
@@ -261,7 +272,7 @@ export function syncProvenance(opts) {
   const contentPath = opts.contentPath;
   const harness = opts.harness || "auto";
   if (!HARNESSES.has(harness)) {
-    throw new Error(`unknown --harness: ${harness} (expected auto, claude-code, or antigravity)`);
+    throw new Error(`unknown --harness: ${harness} (expected ${[...HARNESSES].join(", ")})`);
   }
   if (!contentPath || !existsSync(contentPath)) {
     throw new Error(`content missing: ${contentPath}`);
@@ -280,11 +291,13 @@ export function syncProvenance(opts) {
       throw new Error(`no Claude Code transcript dir: ${explicitDir} (pass --transcript-dir)`);
     }
     const agyNested =
-      harness === "claude-code" ? [] : findAntigravityTranscripts([explicitDir]);
+      harness === "auto" || harness === "antigravity"
+        ? findAntigravityTranscripts([explicitDir])
+        : [];
     for (const c of agyNested) candidates.push(c);
-    // Flat *.jsonl files in explicitDir (skip transcript.jsonl if transcript_full.jsonl already added)
+    // Flat *.jsonl / *.json files in explicitDir (skip transcript.jsonl if transcript_full.jsonl already added)
     const flatFiles = readdirSync(explicitDir)
-      .filter((f) => f.endsWith(".jsonl"))
+      .filter((f) => f.endsWith(".jsonl") || f.endsWith(".json"))
       .sort();
     const hasBothDirect =
       flatFiles.includes("transcript_full.jsonl") && flatFiles.includes("transcript.jsonl");
@@ -295,7 +308,7 @@ export function syncProvenance(opts) {
       candidates.push({
         file: full,
         label: f,
-        harness: harness === "antigravity" ? "antigravity" : harness === "claude-code" ? "claude-code" : "auto",
+        harness: harness === "auto" ? "auto" : harness,
       });
     }
     checkedClaudeOnly = harness === "claude-code" || (harness === "auto" && agyNested.length === 0);
@@ -348,7 +361,7 @@ export function syncProvenance(opts) {
       cand.harness === "auto"
         ? isAntigravityTranscript(raw)
           ? "antigravity"
-          : "claude-code"
+          : detectExtraHarness(raw) || "claude-code"
         : cand.harness;
     if (kind === "antigravity" && !rawMentionsAnyPath(raw, rel, aliases)) continue;
     let events;
@@ -356,7 +369,9 @@ export function syncProvenance(opts) {
       events =
         kind === "antigravity"
           ? transformAntigravityTranscriptText(raw, { transcriptPath: cand.file })
-          : transformTranscriptText(raw);
+          : EXTRA_HARNESS_IMPORTERS[kind]
+            ? EXTRA_HARNESS_IMPORTERS[kind](raw, { transcriptPath: cand.file })
+            : transformTranscriptText(raw);
     } catch {
       continue; // unreadable/drifted transcript never blocks the sync
     }
@@ -391,7 +406,7 @@ export function syncProvenance(opts) {
   const l2 = buildProvenance(merged, {
     generatedAt: opts.generatedAt,
     cwd: repoRoot,
-    generator: { name: "innsigle-provenance", version: "0.2.0", uri: null },
+    generator: { name: "innsigle-provenance", version: pkgVersion(), uri: null },
     harness: { name: harnessName, version: null },
   });
   const outPath =

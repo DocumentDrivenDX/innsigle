@@ -194,17 +194,55 @@ export function renderColophonHtml({
   const sourceLine = sourceRel
     ? `<dt>Signed source</dt><dd><code>${escapeHtml(sourceRel)}</code></dd>`
     : "";
+  const ingredients = Array.isArray(colo.ingredients) ? colo.ingredients : [];
+  const ingredientsLine = ingredients.length
+    ? `<dt>Ingredients</dt><dd>${ingredients
+        .map((ing) => `${escapeHtml(ing.name || "?")}${ing.role ? ` (${escapeHtml(ing.role)})` : ""}`)
+        .join(" · ")}</dd>`
+    : "";
+  const hi = colo.human_input;
+  const hiSummary =
+    hi && typeof hi.percent === "number"
+      ? ` · <strong>${escapeHtml(String(hi.percent))}% human input</strong>`
+      : "";
+  const hiLine =
+    hi && typeof hi.percent === "number"
+      ? `<dt>Human input</dt><dd>${escapeHtml(String(hi.percent))}% (method ${escapeHtml(hi.method || "hi1")}, declared from the maker's session journal)</dd>`
+      : "";
+  const reviews = Array.isArray(attestation?.reviews) ? attestation.reviews : [];
+  const reviewLines = reviews
+    .map((r) => {
+      const rpl = r?.payload;
+      if (!rpl?.review) return "";
+      const who = rpl.review.reviewer?.name || rpl.review.reviewer?.key_id || "reviewer";
+      const scope = Array.isArray(rpl.review.scope)
+        ? rpl.review.scope.join(", ")
+        : rpl.review.scope || "full";
+      const stale = rpl.subjects?.[0]?.digest?.value !== digest;
+      return `<dt>Human review</dt><dd>${stale ? "stale review" : "reviewed"} by ${escapeHtml(who)} (${escapeHtml(scope)}, ${escapeHtml(rpl.issued_at || "")})</dd>`;
+    })
+    .filter(Boolean)
+    .join("\n        ");
+  const ev = colo.evidence;
+  const evidenceLine =
+    ev && ev.totals
+      ? `<dt>Evidence ledger</dt><dd>${escapeHtml(ev.schema || "?")} — ${escapeHtml(String(ev.totals.units ?? "?"))} units (declared; verify with <code>--evidence</code>)</dd>`
+      : "";
   return `<div class="innsigle-colophon" data-innsigle-slug="${escapeHtml(slug)}" data-innsigle-role="${escapeHtml(role)}">
   <script type="application/innsigle+json">${jsonSafe}</script>
-  <details class="innsigle-seal">
+  <details class="innsigle-seal${hi ? " innsigle-seal--hi" : ""}">
     <summary title="View Innsigle attestation">
       <img class="innsigle-glyph" src="${escapeHtml(markSrc)}" width="16" height="16" alt="" />
-      <span>Innsigle seal: <strong>${escapeHtml(composition)}</strong> by ${escapeHtml(issuer.name || "unknown issuer")} (${escapeHtml(roleLabel)})</span>
+      <span>Innsigle seal: <strong>${escapeHtml(composition)}</strong>${hiSummary} by ${escapeHtml(issuer.name || "unknown issuer")} (${escapeHtml(roleLabel)})</span>
     </summary>
     <div class="innsigle-viewer">
       <p class="innsigle-covers">Signature covers the markdown source of this page, not these HTML bytes. This render quotes that seal.</p>
       <dl>
         <dt>Composition</dt><dd>${escapeHtml(composition)}</dd>
+        ${ingredientsLine}
+        ${hiLine}
+        ${reviewLines}
+        ${evidenceLine}
         <dt>Issuer</dt><dd>${escapeHtml(issuer.name || "")} <code>${escapeHtml(issuer.id || "")}</code></dd>
         <dt>Signing key</dt><dd><a href="${escapeHtml(issuer.key_url || keysHref)}"><code>${escapeHtml(issuer.key_id || "")}</code></a> (${escapeHtml(roleLabel)})</dd>
         ${sourceLine}

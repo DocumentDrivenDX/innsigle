@@ -26,6 +26,7 @@ const CORE_LEAVES = [
   "/use/walkthrough-social/",
   "/use/walkthrough-provenance/",
   "/use/walkthrough-profile/",
+  "/use/walkthrough-hugo/",
   "/reference/",
   "/reference/artifacts/",
   "/reference/glossary/",
@@ -52,7 +53,7 @@ function walkHtml(dir, acc = []) {
 describe("site build (product-microsite-ia)", () => {
   before(() => {
     const r = spawnSync(process.execPath, [join(root, "scripts/build-site.mjs")], {
-      env: { ...process.env, SITE_BASE: BASE },
+      env: { ...process.env, SITE_BASE: BASE, SITE_SKIP_PUBLISH: "1" },
       encoding: "utf8",
     });
     assert.equal(r.status, 0, r.stderr + r.stdout);
@@ -188,6 +189,11 @@ describe("site build (product-microsite-ia)", () => {
     assert.match(builderPage, /profile-builder\.js/);
     const js = readFileSync(join(site, "assets/js/profile.mjs"), "utf8");
     assert.equal(/\bfrom ["']node:/.test(js), false);
+    assert.ok(existsSync(join(site, "assets/js/verify-widget.js")));
+    assert.ok(existsSync(join(site, "assets/js/canonical.mjs")));
+    const verifyPage = readFileSync(join(site, "use/verify/index.html"), "utf8");
+    assert.match(verifyPage, /innsigle-web-verifier/);
+    assert.match(verifyPage, /verify-widget\.js/);
   });
 
   it("generated artifact pages carry generation banner", () => {

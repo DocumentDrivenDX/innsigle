@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { b64url, generateEd25519 } from "./crypto.mjs";
 import {
@@ -11,6 +11,83 @@ import {
 } from "./config.mjs";
 import { createHouseKeyItem } from "./onepassword.mjs";
 import { scaffoldHugo } from "./hugo.mjs";
+import { runEndorse } from "./endorse.mjs";
+
+function writePrivateKeyFile(filePath, pem) {
+  mkdirSync(resolve(filePath, ".."), { recursive: true });
+  writeFileSync(filePath, pem);
+  try {
+    chmodSync(filePath, 0o600);
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Add (and endorse) an ADR-004 build key on a repo that already has config.json.
+ */
+function addBuildKeyToRepo({ dir, configPath, nowIso, log, err, opAccount, humanPem }) {
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  const keysPath = join(dir, PATHS.keys);
+  if (!existsSync(keysPath)) {
+    err(`INVALID: ${PATHS.keys} missing`);
+    return 1;
+  }
+  const keysDoc = JSON.parse(readFileSync(keysPath, "utf8"));
+  const { publicKeyRaw, privateKeyPem, keyId } = generateEd25519();
+  const publicKeyB64 = b64url(publicKeyRaw);
+  const relPriv = ".innsigle/keys/build/ed25519.priv.pem";
+  writePrivateKeyFile(join(dir, relPriv), privateKeyPem);
+
+  const giPath = join(dir, DIR_NAME, ".gitignore");
+  const curGi = existsSync(giPath) ? readFileSync(giPath, "utf8") : "";
+  if (!/(^|\n)keys\/(\n|$)/.test(curGi)) {
+    writeFileSync(giPath, curGi ? `${curGi.replace(/\n*$/, "\n")}keys/\n` : "debug/\nprovenance/\nkeys/\n");
+  }
+
+  keysDoc.keys = Array.isArray(keysDoc.keys) ? keysDoc.keys : [];
+  keysDoc.keys.push({
+    key_id: keyId,
+    alg: "ed25519",
+    public_key: publicKeyB64,
+    created_at: nowIso(),
+    revoked_at: null,
+    role: "build",
+  });
+  writeFileSync(keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
+
+  config.keys = config.keys || {};
+  if (!config.keys.human && config.issuer?.key_id) {
+    config.keys.human = { key_id: config.issuer.key_id, role: "human" };
+  }
+  config.keys.build = {
+    key_id: keyId,
+    role: "build",
+    signing_key: relPriv,
+  };
+  writeConfig(configPath, config);
+
+  log(`ok: minted build key ${keyId}`);
+  log(`build_private=${relPriv} (gitignored; add to CI as INNSIGLE_BUILD_KEY)`);
+
+  // Endorse the build key with the human key when we can load it cleanly.
+  const prevCwd = process.cwd();
+  try {
+    process.chdir(dir);
+    const endorseArgs = ["--subject-key-id", keyId, "--purpose", "build-signing"];
+    if (opAccount) endorseArgs.push("--op-account", opAccount);
+    const rc = runEndorse(endorseArgs, {
+      nowIso,
+      ...(humanPem ? { loadKey: () => humanPem } : {}),
+    });
+    if (rc !== 0) {
+      log(`note: build key not endorsed yet; run: innsigle endorse --subject-key-id ${keyId}`);
+    }
+  } finally {
+    process.chdir(prevCwd);
+  }
+  return 0;
+}
 
 /**
  * @param {string[]} args
@@ -22,9 +99,12 @@ export function runInit(args, deps) {
   const err = deps.err || ((s) => console.error(s));
 
   const hasOnePassword = args.includes("--onepassword") || args.includes("--1password");
-  if (!hasOnePassword) {
-    err("init requires --onepassword (house key custody in 1Password)");
-    err("Usage: innsigle init --onepassword [--dir <repo>] \\");
+  const hasLocal = args.includes("--local");
+  const hasBuildKey = args.includes("--build-key");
+
+  if (!hasOnePassword && !hasLocal && !hasBuildKey) {
+    err("init requires --local (gitignored local key) or --onepassword (1Password custody)");
+    err("Usage: innsigle init (--local | --onepassword) [--build-key] [--dir <repo>] \\");
     err("         [--issuer-id <id>] [--issuer-name <name>] [--site-url <https://…>] \\");
     err("         [--content-root <dir>] [--content-glob <glob>]... [--hugo] \\");
     err("         [--vault <name>] [--title <item title>] [--op-account <account>] [--force]");
@@ -39,9 +119,26 @@ export function runInit(args, deps) {
 
   const innsigleDir = join(dir, DIR_NAME);
   const configPath = join(innsigleDir, CONFIG_BASENAME);
+
+  // Standalone `innsigle init --build-key` on an already-initialized repo.
+  if (hasBuildKey && !hasOnePassword && !hasLocal) {
+    if (!existsSync(configPath)) {
+      err(`INVALID: ${PATHS.config} missing — run innsigle init --local (or --onepassword) first`);
+      return 1;
+    }
+    return addBuildKeyToRepo({
+      dir,
+      configPath,
+      nowIso: deps.nowIso,
+      log,
+      err,
+      opAccount: arg(args, "--op-account"),
+    });
+  }
+
   if (existsSync(configPath) && !args.includes("--force")) {
     err(
-      `INVALID: ${PATHS.config} already exists (use --force to replace metadata; does not delete the 1Password item)`,
+      `INVALID: ${PATHS.config} already exists (use --force to replace metadata; does not delete existing keys)`,
     );
     return 1;
   }
@@ -82,30 +179,35 @@ export function runInit(args, deps) {
   const { publicKeyRaw, privateKeyPem, keyId } = generateEd25519();
   const publicKeyB64url = b64url(publicKeyRaw);
 
-  let opItem;
-  try {
-    opItem = createHouseKeyItem({
-      title,
-      vault,
-      privateKeyPem,
-      keyId,
-      publicKeyB64url,
-      issuerId,
-      account: arg(args, "--op-account"),
-    });
-  } catch (e) {
-    err(`INVALID: ${e.message}`);
-    return 1;
+  let opItem = null;
+  let localPrivRel = null;
+  if (hasOnePassword) {
+    try {
+      opItem = createHouseKeyItem({
+        title,
+        vault,
+        privateKeyPem,
+        keyId,
+        publicKeyB64url,
+        issuerId,
+        account: arg(args, "--op-account"),
+      });
+    } catch (e) {
+      err(`INVALID: ${e.message}`);
+      return 1;
+    }
+  } else {
+    localPrivRel = ".innsigle/keys/human/ed25519.priv.pem";
+    writePrivateKeyFile(join(dir, localPrivRel), privateKeyPem);
   }
 
   const publicDir = join(dir, DIR_NAME, "public");
   const claimsDir = join(publicDir, "claims");
   mkdirSync(claimsDir, { recursive: true });
 
-  // .innsigle-scoped gitignore: debug sidecars (seal --debug-claim) and
-  // transcript-derived provenance L2 data (provenance sync / seal --auto)
-  // stay local — publish provenance only deliberately, after review.
-  writeFileSync(join(dir, DIR_NAME, ".gitignore"), "debug/\nprovenance/\n");
+  // .innsigle-scoped gitignore: debug sidecars (seal --debug-claim),
+  // transcript-derived provenance L2 data, and local private keys stay local.
+  writeFileSync(join(dir, DIR_NAME, ".gitignore"), "debug/\nprovenance/\nkeys/\n");
 
   const issuerDoc = {
     innsigle_issuer: "1",
@@ -118,17 +220,13 @@ export function runInit(args, deps) {
         public_key: publicKeyB64url,
         created_at: deps.nowIso(),
         revoked_at: null,
-        // A fresh site has one key, held by a person in 1Password rather than
-        // by CI. keys.mjs falls the build role back to it when no build key is
-        // configured, so label it "human": that is what the colophon reports
-        // to a reader, and an unlabelled key renders no role at all.
         role: "human",
       },
     ],
     endorsements: [],
   };
   writeFileSync(join(publicDir, "keys.json"), JSON.stringify(issuerDoc, null, 2) + "\n");
-  writeFileSync(join(dir, PATHS.readme), buildReadme({ issuerId, keyId, keyUrl }));
+  writeFileSync(join(dir, PATHS.readme), buildReadme({ issuerId, keyId, keyUrl, localPrivRel }));
   writeFileSync(join(dir, PATHS.agents), buildAgentsDoc({ issuerId, keyId, keyUrl }));
 
   const config = {
@@ -155,12 +253,24 @@ export function runInit(args, deps) {
         to: ".well-known/innsigle",
       },
     },
-    onepassword: {
-      vault: opItem.vault?.name || vault || null,
-      item_title: opItem.title,
-      item_id: opItem.id,
-      private_key_ref: opItem.privateKeyRef,
-    },
+    ...(opItem
+      ? {
+          onepassword: {
+            vault: opItem.vault?.name || vault || null,
+            item_title: opItem.title,
+            item_id: opItem.id,
+            private_key_ref: opItem.privateKeyRef,
+          },
+        }
+      : {
+          keys: {
+            human: {
+              key_id: keyId,
+              role: "human",
+              signing_key: localPrivRel,
+            },
+          },
+        }),
   };
   const contentRoot = arg(args, "--content-root");
   const contentGlobs = argAll(args, "--content-glob");
@@ -180,8 +290,24 @@ export function runInit(args, deps) {
   log(`ok: wrote ${PATHS.keys}`);
   log(`ok: wrote ${PATHS.readme} and ${PATHS.agents}`);
   log(`key_id=${keyId}`);
-  log(`onepassword=${opItem.privateKeyRef}`);
-  log(`item_id=${opItem.id}`);
+  if (opItem) {
+    log(`onepassword=${opItem.privateKeyRef}`);
+    log(`item_id=${opItem.id}`);
+  } else {
+    log(`private=${localPrivRel} (gitignored)`);
+  }
+  if (hasBuildKey) {
+    const rc = addBuildKeyToRepo({
+      dir,
+      configPath,
+      nowIso: deps.nowIso,
+      log,
+      err,
+      opAccount: arg(args, "--op-account"),
+      humanPem: privateKeyPem,
+    });
+    if (rc !== 0) return rc;
+  }
   if (args.includes("--hugo")) {
     try {
       const { wrote, skipped, manual } = scaffoldHugo({
@@ -209,23 +335,27 @@ export function runInit(args, deps) {
   return 0;
 }
 
-function buildReadme({ issuerId, keyId, keyUrl }) {
+function buildReadme({ issuerId, keyId, keyUrl, localPrivRel }) {
+  const custodyLine = localPrivRel
+    ? `- **Private key:** local gitignored file \`${localPrivRel}\` (never commit \`.innsigle/keys/\`)`
+    : `- **Private key:** 1Password only (see \`config.json\` → \`onepassword.private_key_ref\`)`;
   return `# Innsigle project state
 
-This directory is owned by the Innsigle CLI. **Do not put private keys here.**
+This directory is owned by the Innsigle CLI. **Do not commit private keys.**
 
 | Path | Purpose |
 |------|---------|
-| \`config.json\` | Issuer metadata, key fingerprint, 1Password ref (commit-safe) |
+| \`config.json\` | Issuer metadata, key fingerprint, custody ref (commit-safe) |
 | \`public/\` | **Public** files to publish at site \`/.well-known/innsigle/\` |
 | \`public/keys.json\` | Issuer document (public keys only) |
 | \`public/claims/\` | Optional attestations after you sign content |
+| \`keys/\` | Optional local private keys — **local only**, gitignored |
 | \`provenance/\` | Transcript-derived session data (prompt counts, file paths) — **local only**, gitignored; publish only deliberately after review |
 | \`AGENTS.md\` | Instructions for agents wiring this into a build |
 
 ## Custody
 
-- **Private key:** 1Password only (see \`config.json\` → \`onepassword.private_key_ref\`)
+${custodyLine}
 - **Public key / fingerprint:** \`config.json\` and \`public/keys.json\`
 - **key_id:** \`${keyId}\`
 - **issuer_id:** \`${issuerId}\`
