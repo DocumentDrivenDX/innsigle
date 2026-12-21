@@ -256,7 +256,27 @@ syncBuiltinESMExports();
       assert.equal(JSON.parse(read("public/keys.json")).issuer_name, "Renamed");
       const skipped = inRepo(["init", "--force", "--build-key", "--issuer-name", "Again"]);
       assert.notEqual(skipped.status, 0);
-      assert.match(skipped.stderr, /cannot apply --build-key/);
+      assert.match(skipped.stderr, /cannot apply --issuer-name/);
+    });
+  });
+
+  it("keeps both issuer names when the config write fails during a rename", () => {
+    withRepo([], (repo, inRepo, read) => {
+      const before = [read("config.json"), read("public/keys.json")];
+      chmodSync(join(repo, ".innsigle/config.json"), 0o444);
+      const r = inRepo(["init", "--force", "--issuer-name", "Renamed"]);
+      assert.notEqual(r.status, 0);
+      assert.deepEqual([read("config.json"), read("public/keys.json")], before);
+    });
+  });
+
+  it("rejects setup flags before enrolling a build key", () => {
+    withRepo([], (repo, inRepo, read) => {
+      const before = [read("config.json"), read("public/keys.json")];
+      const r = inRepo(["init", "--force", "--build-key", "--hugo", "--content-root", "articles"]);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /cannot apply --content-root, --hugo/);
+      assert.deepEqual([read("config.json"), read("public/keys.json")], before);
     });
   });
 });
