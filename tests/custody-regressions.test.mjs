@@ -162,3 +162,89 @@ describe("init --force preserves issuer keys (audit finding 3)", () => {
     }
   });
 });
+
+describe("rotation writes keys.json and config.json atomically enough", () => {
+  it("restores both documents when the config write fails mid-rotation", () => {
+    const repo = mkdtempSync(join(tmpdir(), "innsigle-partial-repo-"));
+    try {
+      const init = run(
+        ["init", "--local", "--dir", repo, "--site-url", "https://partial.example", "--issuer-id", "p-house"],
+        { cwd: repo },
+      );
+      assert.equal(init.status, 0, init.stderr + init.stdout);
+
+      const keysPath = join(repo, ".innsigle/public/keys.json");
+      const configPath = join(repo, ".innsigle/config.json");
+      const keysBefore = readFileSync(keysPath, "utf8");
+      const configBefore = readFileSync(configPath, "utf8");
+
+      // Force the config write to fail without touching real tooling.
+      chmodSync(configPath, 0o444);
+      let r;
+      try {
+        r = run(["keys", "rotate", "--role", "human", "--local"], { cwd: repo });
+      } finally {
+        chmodSync(configPath, 0o644);
+      }
+      assert.notEqual(r.status, 0, "a failed rotation must not exit ok");
+      assert.match(r.stderr, /abort|restore/i);
+      assert.equal(readFileSync(keysPath, "utf8"), keysBefore, "keys.json must roll back");
+      assert.equal(readFileSync(configPath, "utf8"), configBefore, "config.json must be unchanged");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("init refuses to overwrite surviving key material", () => {
+  it("refuses init when keys remain but config.json is gone, even with --force", () => {
+    const repo = mkdtempSync(join(tmpdir(), "innsigle-nocfg-repo-"));
+    try {
+      const init = run(
+        ["init", "--local", "--dir", repo, "--site-url", "https://nocfg.example", "--issuer-id", "n-house"],
+        { cwd: repo },
+      );
+      assert.equal(init.status, 0, init.stderr + init.stdout);
+
+      const keysPath = join(repo, ".innsigle/public/keys.json");
+      const privPath = join(repo, ".innsigle/keys/human/ed25519.priv.pem");
+      const keysBefore = readFileSync(keysPath, "utf8");
+      const privBefore = readFileSync(privPath, "utf8");
+      rmSync(join(repo, ".innsigle/config.json"));
+
+      for (const extra of [[], ["--force"]]) {
+        const r = run(["init", "--local", "--dir", repo, ...extra], { cwd: repo });
+        assert.notEqual(r.status, 0, `init ${extra.join(" ")} must refuse over surviving keys`);
+        assert.match(r.stderr, /surviving issuer keys|refusing/i);
+      }
+      assert.equal(readFileSync(keysPath, "utf8"), keysBefore, "keys.json must survive");
+      assert.equal(readFileSync(privPath, "utf8"), privBefore, "private key must survive");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses init --build-key over an existing build PEM instead of stranding its public entry", () => {
+    const repo = mkdtempSync(join(tmpdir(), "innsigle-bldkey-repo-"));
+    try {
+      const init = run(
+        ["init", "--local", "--build-key", "--dir", repo, "--site-url", "https://bld.example", "--issuer-id", "b-house"],
+        { cwd: repo },
+      );
+      assert.equal(init.status, 0, init.stderr + init.stdout);
+
+      const keysPath = join(repo, ".innsigle/public/keys.json");
+      const buildPriv = join(repo, ".innsigle/keys/build/ed25519.priv.pem");
+      const keysBefore = readFileSync(keysPath, "utf8");
+      const privBefore = readFileSync(buildPriv, "utf8");
+
+      const r = run(["init", "--build-key", "--force", "--dir", repo], { cwd: repo });
+      assert.notEqual(r.status, 0, "re-running init --build-key must refuse, not overwrite the PEM");
+      assert.match(r.stderr, /already exists|refusing/i);
+      assert.equal(readFileSync(buildPriv, "utf8"), privBefore, "build private key must survive");
+      assert.equal(readFileSync(keysPath, "utf8"), keysBefore, "keys.json must keep exactly one build key");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});

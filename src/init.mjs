@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { b64url, generateEd25519 } from "./crypto.mjs";
 import {
@@ -23,6 +23,23 @@ function writePrivateKeyFile(filePath, pem) {
   }
 }
 
+/** Recursively collect private PEM files under dir (missing dir → []). */
+function collectPemFiles(dir) {
+  const out = [];
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...collectPemFiles(p));
+    else if (e.name.endsWith(".pem")) out.push(p);
+  }
+  return out;
+}
+
 /**
  * Add (and endorse) an ADR-004 build key on a repo that already has config.json.
  */
@@ -33,10 +50,18 @@ function addBuildKeyToRepo({ dir, configPath, nowIso, log, err, opAccount, human
     err(`INVALID: ${PATHS.keys} missing`);
     return 1;
   }
+  // The build PEM lives at a fixed path: minting again would overwrite it while
+  // its public entry stays active in keys.json, stranding seals signed with the
+  // old half. Refuse instead (--force does not replace keys).
+  const relPriv = ".innsigle/keys/build/ed25519.priv.pem";
+  if (existsSync(join(dir, relPriv))) {
+    err(`INVALID: build key already exists at ${relPriv}; refusing to overwrite it (--force does not replace keys)`);
+    err("To rotate instead: innsigle keys rotate --role build [--local]");
+    return 1;
+  }
   const keysDoc = JSON.parse(readFileSync(keysPath, "utf8"));
   const { publicKeyRaw, privateKeyPem, keyId } = generateEd25519();
   const publicKeyB64 = b64url(publicKeyRaw);
-  const relPriv = ".innsigle/keys/build/ed25519.priv.pem";
   writePrivateKeyFile(join(dir, relPriv), privateKeyPem);
 
   const giPath = join(dir, DIR_NAME, ".gitignore");
@@ -134,6 +159,22 @@ export function runInit(args, deps) {
       err,
       opAccount: arg(args, "--op-account"),
     });
+  }
+
+  // Surviving issuer key material without config.json must never be silently
+  // replaced by a fresh init (with or without --force): that discards the old
+  // private half and orphans historical seals.
+  if (!existsSync(configPath)) {
+    const leftoverKeys =
+      existsSync(join(innsigleDir, "public", "keys.json")) ||
+      collectPemFiles(join(dir, DIR_NAME, "keys")).length > 0;
+    if (leftoverKeys) {
+      err(
+        `INVALID: ${DIR_NAME}/ holds existing key material (${PATHS.keys} or .pem files under ${DIR_NAME}/keys/) but ${PATHS.config} is missing — refusing init because it would overwrite surviving issuer keys`,
+      );
+      err("Restore or recreate config.json, or deliberately remove the stale key material first");
+      return 1;
+    }
   }
 
   if (existsSync(configPath)) {

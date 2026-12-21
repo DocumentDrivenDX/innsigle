@@ -239,7 +239,10 @@ export function cmdKeysRotate(args, deps = {}) {
   const ts = nowIso();
   const { publicKeyRaw, privateKeyPem, keyId } = generateEd25519();
   const publicKeyB64 = b64url(publicKeyRaw);
-  const keysDoc = JSON.parse(readFileSync(project.keysPath, "utf8"));
+  // Keep the previous bytes of both documents so a failed write can roll back.
+  const prevKeysRaw = readFileSync(project.keysPath, "utf8");
+  const prevConfigRaw = readFileSync(project.configPath, "utf8");
+  const keysDoc = JSON.parse(prevKeysRaw);
   keysDoc.keys = Array.isArray(keysDoc.keys) ? keysDoc.keys : [];
 
   const prevKeyId =
@@ -284,7 +287,6 @@ export function cmdKeysRotate(args, deps = {}) {
     revoked_at: null,
     role,
   });
-  writeFileSync(project.keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
 
   project.config.keys = project.config.keys || {};
   if (role === "human") {
@@ -309,7 +311,26 @@ export function cmdKeysRotate(args, deps = {}) {
       ...(relPrivPath ? { signing_key: relPrivPath } : {}),
     };
   }
-  writeConfig(project.configPath, project.config);
+  // keys.json and config.json must land together: if the second write fails
+  // after the first, the still-configured signer would already be retired and
+  // signing would break. On any failure restore both documents.
+  try {
+    writeFileSync(project.keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
+    writeConfig(project.configPath, project.config);
+  } catch (e) {
+    try {
+      writeFileSync(project.keysPath, prevKeysRaw);
+    } catch {
+      /* best-effort rollback */
+    }
+    try {
+      writeFileSync(project.configPath, prevConfigRaw);
+    } catch {
+      /* best-effort rollback */
+    }
+    err(`INVALID: rotation aborted and the previous key state was restored (${e.message})`);
+    return EXIT.usage;
+  }
 
   log(`ok: rotated ${role} key`);
   if (prevKeyId) log(`retired=${prevKeyId}`);
