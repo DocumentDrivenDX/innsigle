@@ -28,13 +28,15 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECT_HOPS = 5;
 
 /**
- * Fetch raw bytes with a timeout, a byte cap, and a conservative redirect
- * policy: redirects are followed manually, refused when they change host
- * (unless `allowExternalRedirects`) or downgrade https to a weaker scheme,
- * and bounded by `maxBytes` (checked against Content-Length first, then
- * enforced while streaming so oversized bodies abort mid-transfer).
+ * Fetch raw bytes with a timeout, a byte cap, and manual redirect handling:
+ * redirects are followed on any host (as native fetch would), but each hop is
+ * checked individually — at most `MAX_REDIRECT_HOPS` redirects are followed,
+ * a hop may not downgrade https to http, and the target must stay within the
+ * http(s) schemes. Bodies are bounded by `maxBytes` (checked against
+ * Content-Length first, then enforced while streaming so oversized bodies
+ * abort mid-transfer).
  * @param {string} url
- * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number, maxBytes?: number, allowExternalRedirects?: boolean }} [opts]
+ * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number, maxBytes?: number }} [opts]
  * @returns {Promise<Buffer>}
  */
 export async function fetchBytes(url, opts = {}) {
@@ -44,17 +46,15 @@ export async function fetchBytes(url, opts = {}) {
   }
   const timeoutMs = opts.timeoutMs ?? 15000;
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
-  const allowExternalRedirects = opts.allowExternalRedirects === true;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    let currentUrl = String(url);
-    const startUrl = new URL(currentUrl);
+    let current = new URL(String(url));
     for (let hop = 0; ; hop++) {
       if (hop > MAX_REDIRECT_HOPS) {
         throw new Error(`too many redirects fetching ${url}`);
       }
-      const res = await fetchFn(currentUrl, {
+      const res = await fetchFn(current.href, {
         redirect: "manual",
         signal: ac.signal,
         headers: { Accept: "*/*" },
@@ -62,23 +62,31 @@ export async function fetchBytes(url, opts = {}) {
       if (REDIRECT_STATUSES.has(res.status)) {
         const location = res.headers?.get?.("location");
         if (!location) {
-          throw new Error(`HTTP ${res.status} redirect without Location fetching ${currentUrl}`);
+          throw new Error(`HTTP ${res.status} redirect without Location fetching ${current.href}`);
         }
         // Drain the redirect body so the connection can be reused/aborted cleanly.
         if (res.body && typeof res.body.cancel === "function") {
           await res.body.cancel().catch(() => {});
         }
-        const nextUrl = new URL(location, currentUrl).toString();
-        const next = new URL(nextUrl);
-        if (!allowExternalRedirects && next.host !== startUrl.host) {
+        let next;
+        try {
+          next = new URL(location, current);
+        } catch {
+          throw new Error(`invalid redirect Location "${location}" from ${current.href}`);
+        }
+        if (next.protocol !== "http:" && next.protocol !== "https:") {
           throw new Error(
-            `refusing redirect from ${currentUrl} to another host (${next.host}); pass allowExternalRedirects to opt in`,
+            `refusing redirect from ${current.href} to unsupported scheme ${next.protocol}`,
           );
         }
-        if (startUrl.protocol === "https:" && next.protocol !== "https:") {
-          throw new Error(`refusing redirect downgrade from https to ${next.protocol} for ${currentUrl}`);
+        // Compared against the current hop, not the start URL, so an earlier
+        // upgrade to https cannot be walked back down to http later in the chain.
+        if (current.protocol === "https:" && next.protocol !== "https:") {
+          throw new Error(
+            `refusing redirect downgrade from https to ${next.protocol} for ${current.href}`,
+          );
         }
-        currentUrl = nextUrl;
+        current = next;
         continue;
       }
       if (!res.ok) {
@@ -99,14 +107,12 @@ export async function fetchBytes(url, opts = {}) {
 
 /**
  * Read a response body incrementally, aborting once it exceeds `maxBytes`.
+ * Responses always carry a stream body here; a bodyless success (e.g. 204)
+ * yields an empty buffer.
  */
 async function readBoundedBody(res, maxBytes, url, ac) {
-  if (!res.body || typeof res.body.getReader !== "function") {
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > maxBytes) {
-      throw new Error(`response from ${url} exceeds byte cap (${ab.byteLength} > ${maxBytes} bytes)`);
-    }
-    return Buffer.from(ab);
+  if (!res.body) {
+    return Buffer.alloc(0);
   }
   const reader = res.body.getReader();
   const chunks = [];

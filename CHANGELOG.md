@@ -9,6 +9,12 @@
   embedded `application/innsigle+json` and fetching `issuer.key_url`),
   supports `--fetch-keys`, `--provenance <l2.json>`, and `--pin <key_id>` /
   `--max-depth <n>` transitive endorsement-graph verification.
+- **Bounded remote fetches for `verify <url>`:** every fetched content,
+  attestation, and keys document is capped at 16 MiB (`DEFAULT_MAX_BYTES`;
+  checked against Content-Length first, then enforced while streaming). Redirects
+  are followed manually on any host, up to 5 hops: redirects past the hop limit
+  (including loops), https→http downgrades judged per hop, targets outside
+  http(s), and unparseable `Location` values are refused rather than followed.
 - **Browser WebCrypto verifier** on `/use/verify/` (`verify-widget.js`), plus
   profile builder upgrades (JSON import/re-edit, copy buttons, extra tools,
   optional issuer discovery, inline validation).

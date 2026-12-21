@@ -281,6 +281,11 @@ Verify a live URL directly (discovers the attestation and fetches the signed `is
 innsigle verify https://documentdrivendx.github.io/innsigle/sample/
 ```
 
+Remote fetches are bounded: each document is capped at 16 MiB, and redirects
+are followed manually for up to 5 hops on any host. Redirects that loop past
+the hop limit, downgrade https to http, or leave the http(s) schemes are
+refused rather than followed.
+
 Or use the [in-browser WebCrypto verifier](https://documentdrivendx.github.io/innsigle/use/verify/) — or verify offline from a clone:
 
 ```bash
