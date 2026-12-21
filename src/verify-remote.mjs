@@ -18,9 +18,23 @@ export function isHttpUrl(value) {
 }
 
 /**
- * Fetch raw bytes with a timeout.
+ * Default cap on downloaded response bytes for remote verify fetches.
+ * Attestations and keys documents are small JSON; this bound stops a hostile
+ * or broken server from exhausting memory. Override via `maxBytes`.
+ */
+export const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 5;
+
+/**
+ * Fetch raw bytes with a timeout, a byte cap, and a conservative redirect
+ * policy: redirects are followed manually, refused when they change host
+ * (unless `allowExternalRedirects`) or downgrade https to a weaker scheme,
+ * and bounded by `maxBytes` (checked against Content-Length first, then
+ * enforced while streaming so oversized bodies abort mid-transfer).
  * @param {string} url
- * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number }} [opts]
+ * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number, maxBytes?: number, allowExternalRedirects?: boolean }} [opts]
  * @returns {Promise<Buffer>}
  */
 export async function fetchBytes(url, opts = {}) {
@@ -29,22 +43,95 @@ export async function fetchBytes(url, opts = {}) {
     throw new Error("fetch is not available in this runtime");
   }
   const timeoutMs = opts.timeoutMs ?? 15000;
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
+  const allowExternalRedirects = opts.allowExternalRedirects === true;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetchFn(url, {
-      redirect: "follow",
-      signal: ac.signal,
-      headers: { Accept: "*/*" },
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} fetching ${url}`);
+    let currentUrl = String(url);
+    const startUrl = new URL(currentUrl);
+    for (let hop = 0; ; hop++) {
+      if (hop > MAX_REDIRECT_HOPS) {
+        throw new Error(`too many redirects fetching ${url}`);
+      }
+      const res = await fetchFn(currentUrl, {
+        redirect: "manual",
+        signal: ac.signal,
+        headers: { Accept: "*/*" },
+      });
+      if (REDIRECT_STATUSES.has(res.status)) {
+        const location = res.headers?.get?.("location");
+        if (!location) {
+          throw new Error(`HTTP ${res.status} redirect without Location fetching ${currentUrl}`);
+        }
+        // Drain the redirect body so the connection can be reused/aborted cleanly.
+        if (res.body && typeof res.body.cancel === "function") {
+          await res.body.cancel().catch(() => {});
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        const next = new URL(nextUrl);
+        if (!allowExternalRedirects && next.host !== startUrl.host) {
+          throw new Error(
+            `refusing redirect from ${currentUrl} to another host (${next.host}); pass allowExternalRedirects to opt in`,
+          );
+        }
+        if (startUrl.protocol === "https:" && next.protocol !== "https:") {
+          throw new Error(`refusing redirect downgrade from https to ${next.protocol} for ${currentUrl}`);
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching ${url}`);
+      }
+      const declared = Number(res.headers?.get?.("content-length"));
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new Error(
+          `response from ${url} exceeds byte cap (${declared} > ${maxBytes} bytes)`,
+        );
+      }
+      return await readBoundedBody(res, maxBytes, url, ac);
     }
-    const ab = await res.arrayBuffer();
-    return Buffer.from(ab);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Read a response body incrementally, aborting once it exceeds `maxBytes`.
+ */
+async function readBoundedBody(res, maxBytes, url, ac) {
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength > maxBytes) {
+      throw new Error(`response from ${url} exceeds byte cap (${ab.byteLength} > ${maxBytes} bytes)`);
+    }
+    return Buffer.from(ab);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        ac.abort();
+        throw new Error(
+          `response from ${url} exceeds byte cap (> ${maxBytes} bytes)`,
+        );
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* stream already released */
+    }
+  }
+  return Buffer.concat(chunks);
 }
 
 /**
