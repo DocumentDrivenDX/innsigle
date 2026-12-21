@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { b64url, generateEd25519 } from "./crypto.mjs";
 import {
@@ -8,6 +8,7 @@ import {
   PATHS,
   defaultIssuerId,
   writeConfig,
+  writeFileAtomic,
 } from "./config.mjs";
 import { createHouseKeyItem } from "./onepassword.mjs";
 import { scaffoldHugo } from "./hugo.mjs";
@@ -23,6 +24,23 @@ function writePrivateKeyFile(filePath, pem) {
   }
 }
 
+/** Recursively collect private PEM files under dir (missing dir → []). */
+function collectPemFiles(dir) {
+  const out = [];
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...collectPemFiles(p));
+    else if (e.name.endsWith(".pem")) out.push(p);
+  }
+  return out;
+}
+
 /**
  * Add (and endorse) an ADR-004 build key on a repo that already has config.json.
  */
@@ -33,10 +51,27 @@ function addBuildKeyToRepo({ dir, configPath, nowIso, log, err, opAccount, human
     err(`INVALID: ${PATHS.keys} missing`);
     return 1;
   }
+  // A configured build key may live at a versioned path (after rotation) or
+  // only in CI, so check config.json as well as the fixed path below.
   const keysDoc = JSON.parse(readFileSync(keysPath, "utf8"));
+  const configured = config.keys?.build;
+  const entry = keysDoc.keys?.find((k) => k.key_id === configured?.key_id);
+  if (configured && !entry?.revoked_at && !entry?.retired_at) {
+    err(`INVALID: an active build key is already configured (${configured.key_id}); refusing to add another`);
+    err("To rotate instead: innsigle keys rotate --role build [--local]");
+    return 1;
+  }
+  // The build PEM lives at a fixed path: minting again would overwrite it while
+  // its public entry stays active in keys.json, stranding seals signed with the
+  // old half. Refuse instead (--force does not replace keys).
+  const relPriv = ".innsigle/keys/build/ed25519.priv.pem";
+  if (existsSync(join(dir, relPriv))) {
+    err(`INVALID: build key already exists at ${relPriv}; refusing to overwrite it (--force does not replace keys)`);
+    err("To rotate instead: innsigle keys rotate --role build [--local]");
+    return 1;
+  }
   const { publicKeyRaw, privateKeyPem, keyId } = generateEd25519();
   const publicKeyB64 = b64url(publicKeyRaw);
-  const relPriv = ".innsigle/keys/build/ed25519.priv.pem";
   writePrivateKeyFile(join(dir, relPriv), privateKeyPem);
 
   const giPath = join(dir, DIR_NAME, ".gitignore");
@@ -102,15 +137,6 @@ export function runInit(args, deps) {
   const hasLocal = args.includes("--local");
   const hasBuildKey = args.includes("--build-key");
 
-  if (!hasOnePassword && !hasLocal && !hasBuildKey) {
-    err("init requires --local (gitignored local key) or --onepassword (1Password custody)");
-    err("Usage: innsigle init (--local | --onepassword) [--build-key] [--dir <repo>] \\");
-    err("         [--issuer-id <id>] [--issuer-name <name>] [--site-url <https://…>] \\");
-    err("         [--content-root <dir>] [--content-glob <glob>]... [--hugo] \\");
-    err("         [--vault <name>] [--title <item title>] [--op-account <account>] [--force]");
-    return 1;
-  }
-
   const dir = resolve(arg(args, "--dir") || process.cwd());
   if (!existsSync(dir)) {
     err(`INVALID: --dir does not exist: ${dir}`);
@@ -120,8 +146,37 @@ export function runInit(args, deps) {
   const innsigleDir = join(dir, DIR_NAME);
   const configPath = join(innsigleDir, CONFIG_BASENAME);
 
+  // A bare `init --force` refreshes metadata and needs no custody flag.
+  const bareRefresh = args.includes("--force") && existsSync(configPath);
+  if (!hasOnePassword && !hasLocal && !hasBuildKey && !bareRefresh) {
+    err("init requires --local (gitignored local key) or --onepassword (1Password custody)");
+    err("Usage: innsigle init (--local | --onepassword) [--build-key] [--dir <repo>] \\");
+    err("         [--issuer-id <id>] [--issuer-name <name>] [--site-url <https://…>] \\");
+    err("         [--content-root <dir>] [--content-glob <glob>]... [--hugo] \\");
+    err("         [--vault <name>] [--title <item title>] [--op-account <account>] [--force]");
+    err("       innsigle init --force [--issuer-name <name>] [--site-url <https://…>]   # metadata only");
+    return 1;
+  }
+
   // Standalone `innsigle init --build-key` on an already-initialized repo.
   if (hasBuildKey && !hasOnePassword && !hasLocal) {
+    // Enrollment applies none of the setup options; refuse before minting.
+    const skipped = [
+      "--issuer-id",
+      "--issuer-name",
+      "--site-url",
+      "--key-url",
+      "--key-url-base",
+      "--content-root",
+      "--content-glob",
+      "--hugo",
+      "--vault",
+      "--title",
+    ].filter((f) => args.includes(f));
+    if (skipped.length) {
+      err(`INVALID: init --build-key only enrolls a build key; it cannot apply ${skipped.join(", ")}`);
+      return 1;
+    }
     if (!existsSync(configPath)) {
       err(`INVALID: ${PATHS.config} missing — run innsigle init --local (or --onepassword) first`);
       return 1;
@@ -136,10 +191,42 @@ export function runInit(args, deps) {
     });
   }
 
-  if (existsSync(configPath) && !args.includes("--force")) {
-    err(
-      `INVALID: ${PATHS.config} already exists (use --force to replace metadata; does not delete existing keys)`,
-    );
+  // Surviving issuer key material without config.json must never be silently
+  // replaced by a fresh init (with or without --force): that discards the old
+  // private half and orphans historical seals.
+  if (!existsSync(configPath)) {
+    const leftoverKeys =
+      existsSync(join(innsigleDir, "public", "keys.json")) ||
+      collectPemFiles(join(dir, DIR_NAME, "keys")).length > 0;
+    if (leftoverKeys) {
+      err(
+        `INVALID: ${DIR_NAME}/ holds existing key material (${PATHS.keys} or .pem files under ${DIR_NAME}/keys/) but ${PATHS.config} is missing — refusing init because it would overwrite surviving issuer keys`,
+      );
+      err("Restore or recreate config.json, or deliberately remove the stale key material first");
+      return 1;
+    }
+  }
+
+  if (existsSync(configPath)) {
+    if (!args.includes("--force")) {
+      err(
+        `INVALID: ${PATHS.config} already exists (use --force to refresh metadata; keys are never replaced)`,
+      );
+      return 1;
+    }
+    // Re-running init on an initialized repo must never mint a new issuer
+    // keypair or overwrite keys.json / the local private key: that would
+    // orphan historical seals and destroy the old private half. --force here
+    // refreshes editable metadata only.
+    return refreshMetadata({ dir, configPath, args, log, err });
+  }
+
+  const unused = (hasOnePassword ? ["--local"] : ["--vault", "--title", "--op-account"]).filter((f) =>
+    args.includes(f),
+  );
+  if (unused.length) {
+    const custody = hasOnePassword ? "--onepassword" : "--local";
+    err(`INVALID: init ${custody} cannot apply ${unused.join(", ")}`);
     return 1;
   }
 
@@ -332,6 +419,95 @@ export function runInit(args, deps) {
       "next: innsigle seal --all && innsigle publish <site-root>  (see .innsigle/AGENTS.md)",
     );
   }
+  return 0;
+}
+
+/**
+ * `init --force` on an already-initialized repo: update issuer metadata only.
+ * Never touches keys, private key files, or 1Password; a rename also updates
+ * the public issuer_name in keys.json.
+ */
+function refreshMetadata({ dir, configPath, args, log, err }) {
+  let config;
+  try {
+    config = JSON.parse(readFileSync(configPath, "utf8"));
+  } catch (e) {
+    err(`INVALID: cannot parse ${PATHS.config}: ${e.message}`);
+    return 1;
+  }
+  const onePassword = Boolean(config.onepassword?.private_key_ref);
+  const skipped = [
+    "--build-key",
+    "--hugo",
+    "--content-root",
+    "--content-glob",
+    "--vault",
+    "--title",
+    "--op-account",
+    ...(onePassword ? ["--local"] : ["--onepassword", "--1password"]),
+  ].filter((f) => args.includes(f));
+  const issuerId = arg(args, "--issuer-id");
+  if (issuerId && issuerId !== config.issuer?.id) skipped.push("--issuer-id");
+  if (skipped.length) {
+    err(`INVALID: init --force only refreshes issuer name and key_url; it cannot apply ${skipped.join(", ")}`);
+    return 1;
+  }
+  const issuerName = arg(args, "--issuer-name");
+  const siteUrl = arg(args, "--site-url") || arg(args, "--key-url-base");
+  let keyUrl = arg(args, "--key-url");
+  if (!keyUrl && siteUrl) {
+    keyUrl = `${siteUrl.replace(/\/+$/, "")}/.well-known/innsigle/keys.json`;
+  }
+  if (keyUrl && config.issuer?.key_url !== keyUrl) {
+    try {
+      const u = new URL(keyUrl);
+      if (u.protocol !== "https:" && u.protocol !== "http:" && u.protocol !== "file:") {
+        err("INVALID: --key-url must be absolute https (or http/file for tests)");
+        return 5;
+      }
+    } catch {
+      err("INVALID: --key-url must be an absolute URL");
+      return 5;
+    }
+    config.issuer.key_url = keyUrl;
+    log(`ok: updated issuer.key_url`);
+  }
+  const keysPath = join(dir, PATHS.keys);
+  let keysDoc;
+  if (issuerName) {
+    try {
+      keysDoc = JSON.parse(readFileSync(keysPath, "utf8"));
+    } catch (e) {
+      err(`INVALID: cannot read ${PATHS.keys}: ${e.message}`);
+      return 1;
+    }
+    config.issuer.name = issuerName;
+  }
+  // config.json goes first and is restored if keys.json then fails, so the two
+  // issuer names cannot diverge.
+  const prevConfigRaw = readFileSync(configPath, "utf8");
+  try {
+    writeConfig(configPath, config);
+    if (keysDoc && keysDoc.issuer_name !== issuerName) {
+      keysDoc.issuer_name = issuerName;
+      writeFileAtomic(keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
+      log(`ok: updated issuer_name in ${PATHS.keys} (republish it)`);
+    }
+  } catch (e) {
+    try {
+      if (readFileSync(configPath, "utf8") !== prevConfigRaw) writeFileAtomic(configPath, prevConfigRaw);
+      err(`INVALID: refresh aborted, nothing changed (${e.message})`);
+    } catch (restoreError) {
+      err(
+        `INVALID: refresh failed (${e.message}) AND ROLLBACK FAILED for ${PATHS.config} (${restoreError.message}); restore it from version control`,
+      );
+    }
+    return 1;
+  }
+  log(`ok: refreshed metadata only — signing keys and private key files untouched`);
+  log(
+    "next: to mint a new signing key run: innsigle keys rotate --role human [--onepassword|--local]",
+  );
   return 0;
 }
 

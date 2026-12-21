@@ -27,6 +27,24 @@
 
 ### Fixed
 
+- **`keys rotate` no longer discards the private half of a rotated key:** on a
+  1Password-backed house (`config.json` → `onepassword.private_key_ref`),
+  rotating without `--onepassword` or `--local` used to publish a new public
+  key while the new private key was stored nowhere; it now refuses up front,
+  before touching `keys.json` or `config.json`. `--onepassword` combined with
+  `--role build` (which has no 1Password custody path) is refused as well.
+- **`init --force` preserves issuer keys:** re-running `init --force` on an
+  initialized repo used to mint a fresh keypair, overwrite the local private
+  key, and replace `keys.json`, orphaning historical seals despite the error
+  text promising keys survive. It now refreshes editable metadata only
+  (`issuer.name`, `issuer.key_url`); minting a replacement key is done with
+  `innsigle keys rotate`.
+
+- **Rotation, build enrollment, and refresh edge cases:** `config.json` and
+  `keys.json` are replaced atomically on rotation and a failed rollback is
+  reported; `init --build-key` refuses when an active build key is configured;
+  `init --force` needs no custody flag, renames the public `issuer_name` too,
+  and rejects options it would skip.
 - **Key identity binding on verification paths:** `innsigle verify`,
   `checkAttestation` (`verify --all` / seal-time checks), and endorsement
   verification now require an issuer key's `key_id` to equal the CONTRACT-001

@@ -15,7 +15,7 @@ import {
   keyIdFromPublicKey,
   publicKeyFromPrivatePem,
 } from "./crypto.mjs";
-import { loadProject, PATHS, writeConfig } from "./config.mjs";
+import { loadProject, PATHS, writeConfig, writeFileAtomic } from "./config.mjs";
 import { createHouseKeyItem } from "./onepassword.mjs";
 import { runEndorse } from "./endorse.mjs";
 
@@ -220,10 +220,29 @@ export function cmdKeysRotate(args, deps = {}) {
   const useOp = args.includes("--onepassword") || args.includes("--1password");
   const useLocal = args.includes("--local") || (!useOp && (role === "build" || !project.config.onepassword?.private_key_ref));
 
+  // Rotation must never publish a public key whose private half lands nowhere:
+  // every custody combination below stores the new private key somewhere, or we
+  // refuse before touching keys.json / config.json.
+  if (useOp && role !== "human") {
+    err("INVALID: --onepassword custody applies only to --role human; build keys use --local");
+    return EXIT.usage;
+  }
+  if (!useOp && !useLocal) {
+    err(
+      "INVALID: this house uses 1Password custody (config.json \u2192 onepassword.private_key_ref); " +
+        "rotating without --onepassword or --local would publish a new public key while discarding " +
+        "the private half. Pass --onepassword (keep 1Password custody) or --local (gitignored local key).",
+    );
+    return EXIT.usage;
+  }
+
   const ts = nowIso();
   const { publicKeyRaw, privateKeyPem, keyId } = generateEd25519();
   const publicKeyB64 = b64url(publicKeyRaw);
-  const keysDoc = JSON.parse(readFileSync(project.keysPath, "utf8"));
+  // Keep the previous bytes of both documents so a failed write can roll back.
+  const prevKeysRaw = readFileSync(project.keysPath, "utf8");
+  const prevConfigRaw = readFileSync(project.configPath, "utf8");
+  const keysDoc = JSON.parse(prevKeysRaw);
   keysDoc.keys = Array.isArray(keysDoc.keys) ? keysDoc.keys : [];
 
   const prevKeyId =
@@ -268,7 +287,6 @@ export function cmdKeysRotate(args, deps = {}) {
     revoked_at: null,
     role,
   });
-  writeFileSync(project.keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
 
   project.config.keys = project.config.keys || {};
   if (role === "human") {
@@ -293,7 +311,35 @@ export function cmdKeysRotate(args, deps = {}) {
       ...(relPrivPath ? { signing_key: relPrivPath } : {}),
     };
   }
-  writeConfig(project.configPath, project.config);
+  // keys.json and config.json must land together: if the second write fails
+  // after the first, the still-configured signer would already be retired and
+  // signing would break. Writes are atomic, so only a file that did change
+  // needs restoring.
+  try {
+    writeFileAtomic(project.keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
+    writeConfig(project.configPath, project.config);
+  } catch (e) {
+    const unrestored = [];
+    for (const [path, prev] of [
+      [project.keysPath, prevKeysRaw],
+      [project.configPath, prevConfigRaw],
+    ]) {
+      try {
+        if (readFileSync(path, "utf8") !== prev) writeFileAtomic(path, prev);
+      } catch (restoreError) {
+        unrestored.push(`${path} (${restoreError.message})`);
+      }
+    }
+    if (unrestored.length) {
+      err(
+        `INVALID: rotation failed (${e.message}) AND ROLLBACK FAILED for ${unrestored.join(", ")}; ` +
+          "restore these files from version control before signing",
+      );
+    } else {
+      err(`INVALID: rotation aborted and the previous key state was restored (${e.message})`);
+    }
+    return EXIT.usage;
+  }
 
   log(`ok: rotated ${role} key`);
   if (prevKeyId) log(`retired=${prevKeyId}`);

@@ -77,6 +77,19 @@ This writes **only** under **`.innsigle/`** (Innsigle does not guess Quarto/Hugo
 3. **`.innsigle/public/keys.json`** — public issuer document to publish
 4. **`.innsigle/AGENTS.md`** — how agents should copy that tree into a site build
 
+On an initialized repo:
+
+```bash
+innsigle init --build-key   # enroll a CI build key (refused if an active one is configured)
+innsigle init --force --issuer-name "New Name" --site-url https://example.com
+```
+
+`init --force` refreshes only the issuer name (in `config.json` and the public
+`keys.json`; republish it) and `key_url`. It needs no custody flag, never
+replaces keys, and rejects options it cannot apply. To change custody, rotate:
+`innsigle keys rotate --role human --local` (or `--onepassword`). Build keys are
+local only.
+
 Key lifecycle commands:
 
 ```bash

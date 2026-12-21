@@ -1,4 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { COMPOSITIONS, publishedContentUri } from "./site-pages.mjs";
@@ -153,12 +165,32 @@ export function loadConfig(path) {
 }
 
 /**
+ * Replace a file via temp file + rename, so a failed write cannot truncate it.
+ * Keeps the target's mode, follows symlinks, and refuses read-only targets.
+ * @param {string} path
+ * @param {string} data
+ */
+export function writeFileAtomic(path, data) {
+  const target = realpathish(path);
+  const exists = existsSync(target);
+  if (exists) accessSync(target, constants.W_OK);
+  const tmp = `${target}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, data);
+    if (exists) chmodSync(tmp, statSync(target).mode);
+    renameSync(tmp, target);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/**
  * @param {string} path
  * @param {object} config
  */
 export function writeConfig(path, config) {
   const body = JSON.stringify(config, null, 2) + "\n";
-  writeFileSync(path, body);
+  writeFileAtomic(path, body);
 }
 
 /**
