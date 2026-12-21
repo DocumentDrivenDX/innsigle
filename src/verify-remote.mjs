@@ -207,7 +207,7 @@ export function verifyEndorsementAttestation(att, endorserKeysDoc) {
   }
   const key = endorserKeysDoc?.keys?.find((k) => k.key_id === sb.key_id);
   if (!key) return { ok: false };
-  if (!checkKeyStatus(key, sb.signed_at || pl.issued_at).ok) return { ok: false };
+  if (!checkKeyStatus(key, pl.issued_at, sb).ok) return { ok: false };
   const pubRaw = b64urlDecode(key.public_key || "");
   if (pubRaw.length !== 32) return { ok: false };
   // Bind key_id to the listed public-key fingerprint (CONTRACT-001): a keys

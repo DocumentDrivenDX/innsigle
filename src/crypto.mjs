@@ -54,19 +54,57 @@ export function publicKeyFromPrivatePem(privateKeyPem) {
 }
 
 /**
- * Check whether an issuer key is acceptable for a signature made at `signedAt`.
+ * Producers stamp the envelope's `signed_at` from the same clock reading as
+ * the payload's `issued_at` (sometimes two adjacent reads, which can straddle
+ * a second boundary); anything further apart than this skew means the
+ * envelope was edited after signing.
+ */
+const SIGNED_AT_SKEW_MS = 60_000;
+
+/**
+ * Check whether an issuer key is acceptable for a seal made at `issuedAt`.
+ *
+ * Key-status decisions use the *signed* timestamp: CONTRACT-001 signs
+ * SHA-256(JCS(payload)), so `payload.issued_at` cannot be edited without
+ * breaking the signature. The envelope's `signatures[].signed_at` sits
+ * outside the signature and must never decide key status; a present envelope
+ * timestamp is only checked for coherence (see below).
  *
  * - `revoked_at`: hard revocation (fail closed) unless `revocation_reason` is
- *   explicitly `"superseded"` and `signedAt` is strictly before `revoked_at`.
+ *   explicitly `"superseded"` and the seal is strictly before `revoked_at`.
  * - `retired_at`: routine rotation — seals dated strictly before `retired_at`
- *   remain verifiable, while anything signed at/after `retired_at` fails.
+ *   remain verifiable, while anything sealed at/after `retired_at` fails.
+ *
+ * Envelope coherence: an unparsable `signed_at` is rejected outright. When the
+ * key's lifecycle state makes timestamps decision-relevant (`retired_at` or
+ * `revoked_at`), a present `signed_at` must also agree with the signed
+ * `issued_at` within producer skew; a larger gap indicates the unsigned
+ * envelope was edited after signing (e.g. to dodge retirement or superseded
+ * revocation). For keys with no lifecycle events the envelope timestamp
+ * influences no decision, so disagreement is ignored (`sign --claim` may
+ * legitimately stamp a pre-dated claim with the current clock).
  *
  * @param {object} key
- * @param {string} [signedAt]
+ * @param {string} [issuedAt] signed payload timestamp
+ * @param {{ signed_at?: string }} [sigBlock] first signature block (unsigned envelope)
  * @returns {{ ok: boolean, reason?: string, note?: string }}
  */
-export function checkKeyStatus(key, signedAt) {
-  const signedMs = typeof signedAt === "string" ? Date.parse(signedAt) : NaN;
+export function checkKeyStatus(key, issuedAt, sigBlock = null) {
+  const issuedMs = typeof issuedAt === "string" ? Date.parse(issuedAt) : NaN;
+  const envSignedAt = sigBlock?.signed_at;
+  if (typeof envSignedAt === "string" && envSignedAt !== "") {
+    const envMs = Date.parse(envSignedAt);
+    if (Number.isNaN(envMs)) return { ok: false, reason: "bad_signed_at" };
+    const lifecycleRelevant = Boolean(key?.retired_at || key?.revoked_at);
+    if (
+      lifecycleRelevant &&
+      !Number.isNaN(issuedMs) &&
+      Math.abs(envMs - issuedMs) > SIGNED_AT_SKEW_MS
+    ) {
+      return { ok: false, reason: "signed_at_mismatch" };
+    }
+  }
+  const signedMs = issuedMs;
   if (key?.revoked_at) {
     const revMs = Date.parse(key.revoked_at);
     if (

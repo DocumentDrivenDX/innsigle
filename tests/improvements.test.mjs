@@ -111,11 +111,16 @@ describe("init --local, --build-key, and keys lifecycle", () => {
       assert.equal(r.status, 0, r.stderr + r.stdout);
       assert.match(r.stdout, /review=REVIEWED by Bob/);
 
-      // Rotate human key: historical seal stays VALID because old key is marked retired_at
-      // Wait 1.1s? Instead test via deterministic timestamp check or verify old seal still valid
+      // Rotate human key: historical seal stays VALID because old key is marked retired_at.
+      // Backdate the *signed* issued_at (and the matching envelope signed_at) and
+      // re-sign: the envelope timestamp alone is unauthenticated and no longer
+      // consulted for key status.
       const oldAttPath = join(repo, ".innsigle/public/claims/a-md.attestation.json");
       const oldAtt = JSON.parse(readFileSync(oldAttPath, "utf8"));
+      const humanPem = readFileSync(join(repo, cfg.keys.human.signing_key), "utf8");
+      oldAtt.payload.issued_at = "2020-01-01T00:00:00Z";
       oldAtt.signatures[0].signed_at = "2020-01-01T00:00:00Z";
+      oldAtt.signatures[0].sig = b64url(signPayload(oldAtt.payload, humanPem));
       writeFileSync(oldAttPath, JSON.stringify(oldAtt, null, 2) + "\n");
       r = run(["keys", "rotate", "--role", "human", "--local"], { cwd: repo });
       assert.equal(r.status, 0, r.stderr);
@@ -729,5 +734,113 @@ describe("key_id fingerprint binding on the verify path", () => {
     const res = checkAttestation({ attestation: att, keysDoc: badDoc, contentBytes });
     assert.equal(res.ok, false);
     assert.equal(res.reason, "key_fingerprint_mismatch");
+  });
+});
+
+describe("Envelope signed_at never decides key status", () => {
+  // issued_at lives inside JCS(payload) and is covered by the Ed25519 signature;
+  // signatures[0].signed_at sits in the unsigned envelope and is editable by anyone
+  // who can rewrite the attestation file. Key-status decisions must come from the
+  // signed field only.
+  const ISSUED_AFTER = "2026-07-01T00:00:00Z"; // signed payload timestamp, after the key event
+  const KEY_EVENT = "2026-06-01T00:00:00Z";    // retired_at / revoked_at, before issuance
+  const BACKDATED = "2026-01-01T00:00:00Z";    // attacker-edited envelope timestamp
+
+  function makeAtt(k, issuedAt, signedAt) {
+    const contentBytes = Buffer.from("<p>hi</p>\n");
+    const claim = {
+      innsigle: "1",
+      type: "https://innsigle.dev/claim/colophon/v1",
+      issued_at: issuedAt,
+      issuer: { id: "h", name: "H", key_id: k.keyId, key_url: "https://h.example/keys.json" },
+      subjects: [{ digest: { alg: "sha256", value: sha256Hex(contentBytes) } }],
+      colophon: { schema_version: "1", composition: "human-authored", ingredients: [{ kind: "human", name: "Ada" }] },
+    };
+    return {
+      contentBytes,
+      attestation: {
+        payload: claim,
+        payload_encoding: "json",
+        signatures: [{ key_id: k.keyId, alg: "ed25519", sig: b64url(signPayload(claim, k.privateKeyPem)), signed_at: signedAt }],
+      },
+    };
+  }
+
+  it("rejects a backdated envelope signed_at used to dodge retirement or superseded revocation", () => {
+    const k = generateEd25519();
+    const { contentBytes, attestation } = makeAtt(k, ISSUED_AFTER, ISSUED_AFTER);
+    const tampered = {
+      ...attestation,
+      signatures: [{ ...attestation.signatures[0], signed_at: BACKDATED }],
+    };
+
+    const retiredDoc = {
+      innsigle_issuer: "1",
+      issuer_id: "h",
+      issuer_name: "H",
+      keys: [{ key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", retired_at: KEY_EVENT, revoked_at: null }],
+      endorsements: [],
+    };
+    // An honest seal made after retirement still fails closed...
+    assert.equal(checkAttestation({ attestation, keysDoc: retiredDoc, contentBytes }).ok, false);
+    // ...and editing the unsigned envelope timestamp does not rescue it.
+    assert.equal(checkAttestation({ attestation: tampered, keysDoc: retiredDoc, contentBytes }).ok, false);
+
+    const supersededDoc = {
+      ...retiredDoc,
+      keys: [{ ...retiredDoc.keys[0], retired_at: null, revoked_at: KEY_EVENT, revocation_reason: "superseded" }],
+    };
+    assert.equal(checkAttestation({ attestation, keysDoc: supersededDoc, contentBytes }).ok, false);
+    assert.equal(checkAttestation({ attestation: tampered, keysDoc: supersededDoc, contentBytes }).ok, false);
+
+    // The remote-endorsement path fails closed the same way.
+    const endorserK = generateEd25519();
+    const targetK = generateEd25519();
+    const endorsePayload = {
+      innsigle: "1",
+      type: "https://innsigle.dev/claim/key-endorsement/v1",
+      issued_at: ISSUED_AFTER,
+      issuer: { id: "e", name: "E", key_id: endorserK.keyId, key_url: "https://e.example/keys.json" },
+      endorsement: { subject_key_id: targetK.keyId, subject_key_url: "https://t.example/keys.json", level: "full", purpose: "seal-recognition" },
+    };
+    const endoAtt = {
+      payload: endorsePayload,
+      payload_encoding: "json",
+      signatures: [{ key_id: endorserK.keyId, alg: "ed25519", sig: b64url(signPayload(endorsePayload, endorserK.privateKeyPem)), signed_at: ISSUED_AFTER }],
+    };
+    const endoTampered = { ...endoAtt, signatures: [{ ...endoAtt.signatures[0], signed_at: BACKDATED }] };
+    const endorserDoc = {
+      innsigle_issuer: "1",
+      issuer_id: "e",
+      issuer_name: "E",
+      keys: [{ key_id: endorserK.keyId, alg: "ed25519", public_key: b64url(endorserK.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: KEY_EVENT, revocation_reason: "superseded" }],
+      endorsements: [],
+    };
+    assert.equal(verifyEndorsementAttestation(endoAtt, endorserDoc).ok, false);
+    assert.equal(verifyEndorsementAttestation(endoTampered, endorserDoc).ok, false);
+  });
+
+  it("still accepts honest seals around key events and one-second producer skew", () => {
+    const k = generateEd25519();
+    const baseDoc = { innsigle_issuer: "1", issuer_id: "h", issuer_name: "H", endorsements: [] };
+    const entry = { key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: null };
+
+    // A seal genuinely made before rotation stays valid with the retirement note.
+    const historical = makeAtt(k, "2026-05-01T00:00:00Z", "2026-05-01T00:00:00Z");
+    const r = checkAttestation({
+      attestation: historical.attestation,
+      keysDoc: { ...baseDoc, keys: [{ ...entry, retired_at: KEY_EVENT }] },
+      contentBytes: historical.contentBytes,
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.note, "key_retired_after_sign");
+
+    // Golden-vector style envelopes stamp signed_at one second after issued_at;
+    // producers read the clock twice, so small skew must stay accepted.
+    const skewed = makeAtt(k, "2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z");
+    assert.equal(
+      checkAttestation({ attestation: skewed.attestation, keysDoc: { ...baseDoc, keys: [entry] }, contentBytes: skewed.contentBytes }).ok,
+      true,
+    );
   });
 });

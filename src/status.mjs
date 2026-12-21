@@ -32,7 +32,7 @@ export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   }
   const key = keysDoc?.keys?.find((k) => k.key_id === sigBlock.key_id);
   if (!key) return { ok: false, reason: "unknown_key" };
-  const keyStatus = checkKeyStatus(key, sigBlock.signed_at || payload.issued_at);
+  const keyStatus = checkKeyStatus(key, payload.issued_at, sigBlock);
   if (!keyStatus.ok) return { ok: false, reason: keyStatus.reason };
   if (payload.colophon?.human_input !== undefined) {
     try {

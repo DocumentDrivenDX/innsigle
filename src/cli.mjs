@@ -481,7 +481,7 @@ async function cmdVerify(args) {
     console.error("INVALID: unknown_key");
     process.exit(EXIT.badKey);
   }
-  const keyStatus = checkKeyStatus(key, sigBlock.signed_at || payload.issued_at);
+  const keyStatus = checkKeyStatus(key, payload.issued_at, sigBlock);
   if (!keyStatus.ok) {
     console.error(`INVALID: ${keyStatus.reason}`);
     process.exit(EXIT.badKey);
