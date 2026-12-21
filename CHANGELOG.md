@@ -27,6 +27,17 @@
 
 ### Fixed
 
+- **Late-signed claims survive key rotation:** key-status decisions
+  (`retired_key`, `revoked_key`) are now made from the signed
+  `payload.issued_at` only. The previous 60 s coherence gap rule between the
+  unsigned envelope `signed_at` and `issued_at` rejected legitimate claims
+  signed well after "claim build" once a key was retired or revoked-superseded,
+  while offering no real protection (deleting `signed_at` skipped it); the
+  `signed_at_mismatch` / `bad_signed_at` reasons are gone. CONTRACT-001 now
+  states that the signed payload timestamp decides key status, documents
+  `retired_at` / `revocation_reason` on the key object, and notes that a holder
+  of a retired private key can still backdate `issued_at`.
+
 - **`keys rotate` no longer discards the private half of a rotated key:** on a
   1Password-backed house (`config.json` → `onepassword.private_key_ref`),
   rotating without `--onepassword` or `--local` used to publish a new public

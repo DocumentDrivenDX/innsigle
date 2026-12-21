@@ -740,8 +740,8 @@ describe("key_id fingerprint binding on the verify path", () => {
 describe("Envelope signed_at never decides key status", () => {
   // issued_at lives inside JCS(payload) and is covered by the Ed25519 signature;
   // signatures[0].signed_at sits in the unsigned envelope and is editable by anyone
-  // who can rewrite the attestation file. Key-status decisions must come from the
-  // signed field only.
+  // who can rewrite the attestation file. Key-status decisions come from the
+  // signed field only: the envelope timestamp is never consulted.
   const ISSUED_AFTER = "2026-07-01T00:00:00Z"; // signed payload timestamp, after the key event
   const KEY_EVENT = "2026-06-01T00:00:00Z";    // retired_at / revoked_at, before issuance
   const BACKDATED = "2026-01-01T00:00:00Z";    // attacker-edited envelope timestamp
@@ -766,7 +766,7 @@ describe("Envelope signed_at never decides key status", () => {
     };
   }
 
-  it("rejects a backdated envelope signed_at used to dodge retirement or superseded revocation", () => {
+  it("ignores the envelope timestamp entirely when deciding key status", () => {
     const k = generateEd25519();
     const { contentBytes, attestation } = makeAtt(k, ISSUED_AFTER, ISSUED_AFTER);
     const tampered = {
@@ -781,9 +781,9 @@ describe("Envelope signed_at never decides key status", () => {
       keys: [{ key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", retired_at: KEY_EVENT, revoked_at: null }],
       endorsements: [],
     };
-    // An honest seal made after retirement still fails closed...
+    // A seal genuinely made after retirement fails closed on its signed
+    // issued_at... and editing the unsigned envelope changes nothing either way.
     assert.equal(checkAttestation({ attestation, keysDoc: retiredDoc, contentBytes }).ok, false);
-    // ...and editing the unsigned envelope timestamp does not rescue it.
     assert.equal(checkAttestation({ attestation: tampered, keysDoc: retiredDoc, contentBytes }).ok, false);
 
     const supersededDoc = {
@@ -820,6 +820,34 @@ describe("Envelope signed_at never decides key status", () => {
     assert.equal(verifyEndorsementAttestation(endoTampered, endorserDoc).ok, false);
   });
 
+  it("accepts a claim signed long after the key was rotated away", () => {
+    // The signed issued_at precedes retired_at / revoked_at, but the claim was
+    // actually built and signed months later (clock skew between "claim build"
+    // and signing is irrelevant once the signed payload decides key status).
+    const k = generateEd25519();
+    const baseDoc = { innsigle_issuer: "1", issuer_id: "h", issuer_name: "H", endorsements: [] };
+    const entry = { key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: null };
+
+    const lateSigned = makeAtt(k, "2026-05-01T00:00:00Z", "2027-03-01T00:00:00Z");
+    const r = checkAttestation({
+      attestation: lateSigned.attestation,
+      keysDoc: { ...baseDoc, keys: [{ ...entry, retired_at: KEY_EVENT }] },
+      contentBytes: lateSigned.contentBytes,
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.note, "key_retired_after_sign");
+
+    // Same for a superseded revocation: signed issued_at strictly before
+    // revoked_at keeps the historical seal valid regardless of when it was signed.
+    const supersededLate = checkAttestation({
+      attestation: lateSigned.attestation,
+      keysDoc: { ...baseDoc, keys: [{ ...entry, revoked_at: KEY_EVENT, revocation_reason: "superseded" }] },
+      contentBytes: lateSigned.contentBytes,
+    });
+    assert.equal(supersededLate.ok, true);
+    assert.equal(supersededLate.note, "key_superseded_after_sign");
+  });
+
   it("still accepts honest seals around key events and one-second producer skew", () => {
     const k = generateEd25519();
     const baseDoc = { innsigle_issuer: "1", issuer_id: "h", issuer_name: "H", endorsements: [] };
@@ -836,7 +864,8 @@ describe("Envelope signed_at never decides key status", () => {
     assert.equal(r.note, "key_retired_after_sign");
 
     // Golden-vector style envelopes stamp signed_at one second after issued_at;
-    // producers read the clock twice, so small skew must stay accepted.
+    // producers read the clock twice, so small skew stays accepted (the envelope
+    // timestamp is not consulted at all, so any gap would do).
     const skewed = makeAtt(k, "2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z");
     assert.equal(
       checkAttestation({ attestation: skewed.attestation, keysDoc: { ...baseDoc, keys: [entry] }, contentBytes: skewed.contentBytes }).ok,

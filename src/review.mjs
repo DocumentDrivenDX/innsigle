@@ -215,7 +215,7 @@ export function checkReview({ review, keysDoc, roles, contentDigest, now }) {
   const key = keysDoc?.keys?.find((k) => k.key_id === sb.key_id);
   if (!key) return bad("unknown_key");
   if (!keyEntryIsBound(key, sb.key_id)) return bad("key_fingerprint_mismatch");
-  const keyStatus = checkKeyStatus(key, pl.issued_at, sb);
+  const keyStatus = checkKeyStatus(key, pl.issued_at);
   if (!keyStatus.ok) return bad(keyStatus.reason);
   let ok = false;
   try {

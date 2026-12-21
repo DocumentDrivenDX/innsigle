@@ -318,9 +318,22 @@ Verifiers MUST accept either form. Legacy form implies `endorsements: []`.
 | `public_key` | string | yes | base64url 32-byte public key |
 | `created_at` | string | yes | RFC 3339 |
 | `revoked_at` | string or null | yes | null if active |
+| `retired_at` | string or null | no | RFC 3339; set by `keys rotate` when the key is rotated out. A seal whose signed `issued_at` is strictly before `retired_at` stays valid (`key_retired_after_sign`); anything sealed at/after it fails with `retired_key` |
+| `revocation_reason` | string or null | no | present when `revoked_at` is set; `"superseded"` lets seals dated strictly before `revoked_at` stay valid (`key_superseded_after_sign`), any other value (e.g. `"compromised"`) fails closed with `revoked_key` |
 
 **Fingerprint:** lowercase hex of SHA-256 over the 32-byte public key, truncated
 to first 16 bytes (32 hex chars), prefixed as `ed25519:<hex>`.
+
+**Which timestamp decides key status.** Key acceptability (active, retired,
+revoked) is decided **only** from the signed payload's `payload.issued_at`,
+which is inside JCS(payload) and covered by the Ed25519 signature. The
+envelope's `signatures[].signed_at` sits outside the signed canonical form and
+is never consulted for key status: a claim built long after "claim build"
+(e.g. because signing happened after the key was retired or superseded-revoked)
+stays valid as long as its signed `issued_at` precedes the key event. Note the
+trust trade-off this accepts: a holder of a **retired private key** can still
+mint a new seal with a backdated `issued_at` and have it verify against the
+old key; retirement protects published history, not secrecy of key material.
 
 #### endorsements[] index entry
 
@@ -395,7 +408,7 @@ Binary name: `innsigle` (package may ship as such).
 | `innsigle claim build` | `--content <file>` `--uri <uri?>` `--colo <colo.json>` `--issuer-*` `--key-url` | MUST emit claim payload JSON; MUST reject non-absolute `key_url` (exit 5); MAY accept `--bill` as alias for `--colo`; MAY default issuer fields from `.innsigle/config.json` |
 | `innsigle sign` | `--claim <file>` `--key <private?>` | MUST emit attestation envelope; SHOULD refuse unsigned path if claim lacks absolute `key_url`; MAY load private key from `--key`, `--op-ref`, or `.innsigle/config.json` → 1Password (`op read`) |
 | `innsigle verify` | `<content>` **or** `--attestation` `--content` `--keys` | Short form MUST resolve attestation and keys from `.innsigle/` (or published well-known next to content) when possible |
-| `innsigle verify` | `--attestation <file>` `--content <file>` `--keys <file\|url>` | MUST exit 0 iff signature valid, key not revoked, and content digest matches; MUST exit non-zero otherwise. Identity/WoT recognition is separate (ADR-003). MUST reject maker profiles and `plain-colophon` documents (exit 5) and MUST NOT print `VALID` for them |
+| `innsigle verify` | `--attestation <file>` `--content <file>` `--keys <file\|url>` | MUST exit 0 iff signature valid, key acceptable per the signed `payload.issued_at` (not revoked, not retired at/after issuance — see key-status rules above), and content digest matches; MUST exit non-zero otherwise. Identity/WoT recognition is separate (ADR-003). MUST reject maker profiles and `plain-colophon` documents (exit 5) and MUST NOT print `VALID` for them |
 | `innsigle colo example` | `--kind model-primary\|human-authored\|mixed` | MUST print example colophon JSON; MAY accept `bill example` as alias |
 | `innsigle profile init` | `--id` `--name` `[--out-dir]` `[--url]` `[--bio]` `[--force]` | MUST write `profile.json` + `index.html` without keys or `.innsigle/` |
 | `innsigle profile add` | `--title` `--kind` `[--url]` `[--model]` `[--ingredient]` `[--profile]` | MUST append a `kind=plain` work; MUST refuse `human-authored` plus a model ingredient (FR-4a); MUST print a footer line |
@@ -409,7 +422,7 @@ Binary name: `innsigle` (package may ship as such).
 | 1 | Usage / IO error |
 | 2 | Bad signature |
 | 3 | Content digest mismatch |
-| 4 | Unknown or revoked key |
+| 4 | Unknown, revoked, or retired-at-or-after-issuance key |
 | 5 | Invalid schema invalid |
 | 6 | (v1.2) Review chain failure: `verify --all --require-review` with an otherwise VALID tree, or `verify --derived` review_missing / review_stale / review_expired / review_invalid / source_changed. For `verify --derived`, 3 also covers output_missing/mismatch and no derivation, and 4 also covers wrong-role and unendorsed build keys |
 
