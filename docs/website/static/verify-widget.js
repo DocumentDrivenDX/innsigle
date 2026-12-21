@@ -66,6 +66,11 @@ async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }
   if (rawPub.length !== 32) {
     return { ok: false, reason: "bad_key: public_key must decode to 32 raw bytes" };
   }
+  // Bind key_id to the listed public-key fingerprint before any verified result.
+  const fingerprint = `ed25519:${toHex(await sha256Bytes(rawPub)).slice(0, 32)}`;
+  if (fingerprint !== sigBlock.key_id) {
+    return { ok: false, reason: "key_fingerprint_mismatch: key_id does not match the listed public key" };
+  }
   const spki = new Uint8Array(ED25519_SPKI_PREFIX.length + rawPub.length);
   spki.set(ED25519_SPKI_PREFIX, 0);
   spki.set(rawPub, ED25519_SPKI_PREFIX.length);
@@ -105,6 +110,9 @@ function escapeHtml(s) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+// Exported for tests; browsers ignore named exports of module scripts.
+export { verifyAttestationInBrowser };
 
 function mount(container) {
   container.innerHTML = `
