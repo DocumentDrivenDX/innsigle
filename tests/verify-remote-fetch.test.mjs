@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { fetchBytes } from "../src/verify-remote.mjs";
+import { checkTrustPath, fetchBytes, loadRemoteVerifyInputs } from "../src/verify-remote.mjs";
 
 // Regression tests for audit finding 5: remote verify must bound response
 // sizes and follow redirects manually. Cross-host https redirects stay
@@ -20,16 +20,22 @@ describe("fetchBytes size cap", () => {
         controller.close();
       },
     });
-    const fetchImpl = async () => new Response(stream, { status: 200 });
+    let signal;
+    const fetchImpl = async (_url, init) => {
+      signal = init.signal;
+      return new Response(stream, { status: 200 });
+    };
     await assert.rejects(
       fetchBytes("https://issuer.example/huge.json", { fetchImpl, maxBytes: 1024 }),
       /exceeds byte cap \(> 1024 bytes\)/,
     );
+    assert.equal(signal.aborted, true, "overflow must abort the transfer");
   });
 
   it("refuses oversized Content-Length without opening the body", async () => {
     let bodyOpened = false;
-    const fetchImpl = async () => ({
+    let signal;
+    const fetchImpl = async (_url, init) => ((signal = init.signal), {
       ok: true,
       status: 200,
       headers: { get: (name) => (String(name).toLowerCase() === "content-length" ? "999999999" : null) },
@@ -45,6 +51,30 @@ describe("fetchBytes size cap", () => {
       /exceeds byte cap \(999999999 > 4096 bytes\)/,
     );
     assert.equal(bodyOpened, false, "must refuse on Content-Length without reading the body");
+    assert.equal(signal.aborted, true, "refusal must discard the unread body");
+  });
+
+  it("caps responses at 16 MiB when no maxBytes is given", async () => {
+    const declared = 16 * 1024 * 1024 + 1;
+    const fetchImpl = async () =>
+      new Response("x", { headers: { "content-length": String(declared) } });
+    await assert.rejects(
+      fetchBytes("https://issuer.example/keys.json", { fetchImpl }),
+      /exceeds byte cap \(16777217 > 16777216 bytes\)/,
+    );
+  });
+
+  it("aborts the request on a non-2xx status", async () => {
+    let signal;
+    const fetchImpl = async (_url, init) => {
+      signal = init.signal;
+      return new Response("nope", { status: 404 });
+    };
+    await assert.rejects(
+      fetchBytes("https://issuer.example/missing.json", { fetchImpl }),
+      /HTTP 404 fetching/,
+    );
+    assert.equal(signal.aborted, true);
   });
 
   it("returns bodies within the cap unchanged", async () => {
@@ -88,6 +118,17 @@ describe("fetchBytes redirect policy", () => {
     // to the runtime and slip past every per-hop check here.
     assert.ok(inits.length >= 2);
     assert.ok(inits.every((init) => init.redirect === "manual"));
+  });
+
+  it("follows 303, 307 and 308 redirects", async () => {
+    for (const status of [303, 307, 308]) {
+      const fetchImpl = async (url) =>
+        String(url).endsWith("/new.json")
+          ? new Response(`via-${status}`)
+          : redirectResponse("/new.json", status);
+      const buf = await fetchBytes("https://issuer.example/old.json", { fetchImpl });
+      assert.equal(buf.toString("utf8"), `via-${status}`);
+    }
   });
 
   it("follows relative Location values on the same host", async () => {
@@ -223,5 +264,105 @@ describe("fetchBytes redirect policy", () => {
       /HTTP 302 redirect without Location fetching https:\/\/issuer\.example\/keys\.json/,
     );
     assert.deepEqual(seen, ["https://issuer.example/keys.json"]);
+  });
+});
+// The callers must go through the bounded fetch too. Each oversized response
+// below is otherwise valid, so an unbounded fetch at that call site would
+// accept it.
+describe("remote verify callers use the bounded fetch", () => {
+  const base = "https://issuer.example";
+  const keyUrl = `${base}/keys.json`;
+  const attestation = JSON.stringify({
+    payload: { issuer: { key_id: "k1", key_url: keyUrl } },
+    signatures: [{}],
+  });
+  const bodies = {
+    [`${base}/page.html`]: "<p>hi</p>",
+    [`${base}/att.json`]: attestation,
+    [keyUrl]: '{"keys":[]}',
+  };
+  const explicit = {
+    contentArg: `${base}/page.html`,
+    attArg: `${base}/att.json`,
+    keysArg: keyUrl,
+  };
+
+  // Serves `bodies`; the `bad` URL is either oversized or downgrades to http.
+  const server = (bad, mode, seen = []) => async (url) => {
+    seen.push(String(url));
+    if (url === bad && mode === "downgrade") {
+      return new Response("", {
+        status: 302,
+        headers: { location: "http://issuer.example/plain" },
+      });
+    }
+    const headers = url === bad ? { "content-length": "999999999" } : {};
+    return url in bodies
+      ? new Response(bodies[url], { headers })
+      : new Response("", { status: 404 });
+  };
+
+  for (const [name, args, bad] of [
+    ["content", explicit, explicit.contentArg],
+    ["--attestation", explicit, explicit.attArg],
+    ["--keys", explicit, keyUrl],
+    ["issuer.key_url", { ...explicit, keysArg: undefined }, keyUrl],
+  ]) {
+    it(`refuses an oversized or downgrading ${name} response`, async () => {
+      for (const [mode, error] of [
+        ["oversized", /exceeds byte cap/],
+        ["downgrade", /refusing redirect downgrade/],
+      ]) {
+        await assert.rejects(
+          loadRemoteVerifyInputs({ ...args, fetchImpl: server(bad, mode) }),
+          error,
+        );
+      }
+    });
+  }
+
+  it("skips an oversized discovered attestation", async () => {
+    const candidate = `${base}/.well-known/innsigle/claims/page.attestation.json`;
+    bodies[candidate] = attestation;
+    try {
+      await assert.rejects(
+        loadRemoteVerifyInputs({
+          contentArg: `${base}/page.html`,
+          fetchImpl: server(candidate, "oversized"),
+        }),
+        /could not discover attestation/,
+      );
+    } finally {
+      delete bodies[candidate];
+    }
+  });
+
+  it("does not parse oversized remote endorsements or endorser keys", async () => {
+    for (const bad of [`${base}/att.json`, keyUrl]) {
+      const seen = [];
+      let parsed = false;
+      const serve = server(bad, "oversized", seen);
+      const fetchImpl = async (url) => {
+        const res = await serve(url);
+        if (url === bad) {
+          const getReader = res.body.getReader.bind(res.body);
+          res.body.getReader = () => ((parsed = true), getReader());
+          res.json = res.text = res.arrayBuffer = async () => {
+            parsed = true;
+            return JSON.parse(bodies[url]);
+          };
+        }
+        return res;
+      };
+      await checkTrustPath({
+        targetKeyId: "k2",
+        pins: ["k1"],
+        keysDocs: [{ keys: [], endorsements: [{ attestation_url: `${base}/att.json` }] }],
+        allowRemote: true,
+        fetchImpl,
+      });
+      assert.ok(seen.includes(bad), `${bad} must be requested`);
+      assert.equal(parsed, false, `${bad} body must not be read`);
+    }
   });
 });

@@ -90,10 +90,12 @@ export async function fetchBytes(url, opts = {}) {
         continue;
       }
       if (!res.ok) {
+        ac.abort(); // Discard the unread body instead of leaving it open.
         throw new Error(`HTTP ${res.status} fetching ${url}`);
       }
       const declared = Number(res.headers?.get?.("content-length"));
       if (Number.isFinite(declared) && declared > maxBytes) {
+        ac.abort();
         throw new Error(
           `response from ${url} exceeds byte cap (${declared} > ${maxBytes} bytes)`,
         );
