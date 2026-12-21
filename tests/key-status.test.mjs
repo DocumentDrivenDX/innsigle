@@ -1,0 +1,242 @@
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { b64url, generateEd25519, sha256Hex, signPayload } from "../src/crypto.mjs";
+import { checkAttestation } from "../src/status.mjs";
+import { checkReview, ENDORSEMENT_TYPE, makeRoles, REVIEW_TYPE } from "../src/review.mjs";
+import { checkDerivation, DERIVATION_TYPE } from "../src/derive.mjs";
+import { verifyEndorsementAttestation } from "../src/verify-remote.mjs";
+
+// Every caller and the browser verifier must reach the same verdict, decided
+// from the signed payload.issued_at.
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const RETIRED = "2026-03-01T00:00:00Z";
+const REVOKED = "2026-06-01T00:00:00Z";
+const BEFORE = "2026-02-01T00:00:00Z";
+const BETWEEN = "2026-04-01T00:00:00Z";
+const AFTER = "2026-07-01T00:00:00Z";
+
+const superseded = { revoked_at: REVOKED, revocation_reason: "superseded" };
+const retired = { retired_at: RETIRED };
+
+const CASES = [
+  ["active key", {}, AFTER, null],
+  ["retired, sealed before", retired, BEFORE, null],
+  ["retired, sealed at retirement", retired, RETIRED, "retired_key"],
+  ["retired, sealed after", retired, AFTER, "retired_key"],
+  ["superseded, sealed before", superseded, BEFORE, null],
+  ["superseded, sealed at revocation", superseded, REVOKED, "revoked_key"],
+  ["superseded, sealed after", superseded, AFTER, "revoked_key"],
+  ["retired then superseded, sealed before both", { ...retired, ...superseded }, BEFORE, null],
+  ["retired then superseded, sealed between", { ...retired, ...superseded }, BETWEEN, "revoked_key"],
+  ["retired then superseded, sealed after both", { ...retired, ...superseded }, AFTER, "revoked_key"],
+  ["compromised, sealed before", { revoked_at: REVOKED, revocation_reason: "compromised" }, BEFORE, "revoked_key"],
+  ["revoked without a reason, sealed before", { revoked_at: REVOKED }, BEFORE, "revoked_key"],
+  ["unparsable retired_at", { retired_at: "soon" }, BEFORE, "retired_key"],
+  ["non-string retired_at", { retired_at: 0 }, BEFORE, "retired_key"],
+  ["unparsable retired_at, superseded", { retired_at: "soon", ...superseded }, BEFORE, "revoked_key"],
+  ["unparsable revoked_at, superseded", { ...superseded, revoked_at: "soon" }, BEFORE, "revoked_key"],
+  // Date.parse would coerce this array into a date before retirement.
+  ["non-string issued_at, retired", retired, [BEFORE], "retired_key"],
+  ["non-string issued_at, superseded", superseded, [BEFORE], "revoked_key"],
+  ["unparsable issued_at, retired", retired, "soon", "retired_key"],
+];
+
+function fixture(lifecycle, issuedAt, signedAt = issuedAt) {
+  const k = generateEd25519();
+  const contentBytes = Buffer.from("<p>hi</p>\n");
+  const payload = {
+    innsigle: "1",
+    type: "https://innsigle.dev/claim/colophon/v1",
+    issued_at: issuedAt,
+    issuer: { id: "h", name: "H", key_id: k.keyId, key_url: "https://h.example/keys.json" },
+    subjects: [{ digest: { alg: "sha256", value: sha256Hex(contentBytes) } }],
+    colophon: { schema_version: "1", composition: "human-authored", ingredients: [{ kind: "human", name: "Ada" }] },
+  };
+  return {
+    contentBytes,
+    attestation: {
+      payload,
+      payload_encoding: "json",
+      signatures: [{ key_id: k.keyId, alg: "ed25519", sig: b64url(signPayload(payload, k.privateKeyPem)), signed_at: signedAt }],
+    },
+    keysDoc: {
+      innsigle_issuer: "1",
+      issuer_id: "h",
+      issuer_name: "H",
+      keys: [{ key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: null, ...lifecycle }],
+      endorsements: [],
+    },
+  };
+}
+
+// The widget imports ./canonical.mjs, which is only beside it after a site build.
+async function loadWidget(dir) {
+  copyFileSync(join(root, "docs/website/static/verify-widget.js"), join(dir, "verify-widget.js"));
+  copyFileSync(join(root, "src/canonical.mjs"), join(dir, "canonical.mjs"));
+  globalThis.document ??= { getElementById: () => null };
+  return (await import(pathToFileURL(join(dir, "verify-widget.js")).href)).verifyAttestationInBrowser;
+}
+
+describe("key status: library and browser verifier agree", () => {
+  let dir;
+  let verifyInBrowser;
+
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), "innsigle-widget-status-"));
+    verifyInBrowser = await loadWidget(dir);
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  for (const [name, lifecycle, issuedAt, reason] of CASES) {
+    it(`library: ${name}`, () => {
+      const res = checkAttestation(fixture(lifecycle, issuedAt));
+      assert.equal(res.ok, reason === null, res.reason);
+      if (reason) assert.equal(res.reason, reason);
+    });
+    it(`browser: ${name}`, async () => {
+      const res = await verifyInBrowser(fixture(lifecycle, issuedAt));
+      assert.equal(res.ok, reason === null, res.reason);
+      if (reason) assert.match(res.reason, new RegExp(`^${reason}`));
+    });
+  }
+});
+
+// [name, signed issued_at, unsigned signed_at, acceptable]
+const ENVELOPE_CASES = [
+  ["issued before the key event, signed after", BEFORE, AFTER, true],
+  ["issued after the key event, envelope backdated", AFTER, BEFORE, false],
+];
+const EVENTS = [
+  ["retired", retired, "retired_key"],
+  ["superseded", superseded, "revoked_key"],
+];
+
+const contentBytes = Buffer.from("<p>hi</p>\n");
+const digest = { alg: "sha256", value: sha256Hex(contentBytes) };
+
+function newKey(lifecycle = {}) {
+  const k = generateEd25519();
+  k.entry = { key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: null, ...lifecycle };
+  return k;
+}
+
+function signed(k, type, issuedAt, signedAt, body) {
+  const payload = {
+    innsigle: "1",
+    type,
+    issued_at: issuedAt,
+    issuer: { id: "h", name: "H", key_id: k.keyId, key_url: "https://h.example/keys.json" },
+    ...body,
+  };
+  return {
+    payload,
+    payload_encoding: "json",
+    signatures: [{ key_id: k.keyId, alg: "ed25519", sig: b64url(signPayload(payload, k.privateKeyPem)), signed_at: signedAt }],
+  };
+}
+
+const reviewBy = (k, issuedAt, signedAt = issuedAt) =>
+  signed(k, REVIEW_TYPE, issuedAt, signedAt, {
+    subjects: [{ digest }],
+    review: { schema_version: "1", reviewer: { key_id: k.keyId } },
+  });
+
+const endorsementBy = (k, subjectKeyId, issuedAt, signedAt = issuedAt) =>
+  signed(k, ENDORSEMENT_TYPE, issuedAt, signedAt, {
+    endorsement: { subject_key_id: subjectKeyId, subject_key_url: "https://t.example/keys.json", level: "full", purpose: "build-signing" },
+  });
+
+describe("key status: each caller decides from the signed issued_at", () => {
+  let dir;
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "innsigle-key-status-"));
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  for (const [event, lifecycle, reason] of EVENTS) {
+    for (const [name, issuedAt, signedAt, ok] of ENVELOPE_CASES) {
+      const title = `${event}: ${name}`;
+
+      it(`status: ${title}`, () => {
+        const res = checkAttestation(fixture(lifecycle, issuedAt, signedAt));
+        assert.equal(res.ok, ok, res.reason);
+        if (!ok) assert.equal(res.reason, reason);
+      });
+
+      it(`CLI verify: ${title}`, () => {
+        const f = fixture(lifecycle, issuedAt, signedAt);
+        const paths = { attestation: join(dir, "att.json"), keys: join(dir, "keys.json"), content: join(dir, "page.html") };
+        writeFileSync(paths.attestation, JSON.stringify(f.attestation));
+        writeFileSync(paths.keys, JSON.stringify(f.keysDoc));
+        writeFileSync(paths.content, f.contentBytes);
+        const run = spawnSync(
+          process.execPath,
+          [join(root, "src/cli.mjs"), "verify", "--attestation", paths.attestation, "--keys", paths.keys, "--content", paths.content],
+          { cwd: dir, encoding: "utf8" },
+        );
+        assert.equal(run.status, ok ? 0 : 4, run.stderr + run.stdout);
+        if (!ok) assert.match(run.stderr, new RegExp(`INVALID: ${reason}`));
+      });
+
+      it(`browser: ${title}`, async () => {
+        const verify = await loadWidget(dir);
+        const res = await verify(fixture(lifecycle, issuedAt, signedAt));
+        assert.equal(res.ok, ok, res.reason);
+        if (!ok) assert.match(res.reason, new RegExp(`^${reason}`));
+      });
+
+      it(`review: ${title}`, () => {
+        const k = newKey(lifecycle);
+        const res = checkReview({
+          review: reviewBy(k, issuedAt, signedAt),
+          keysDoc: { keys: [k.entry] },
+          roles: { isHuman: () => true },
+          contentDigest: digest.value,
+          now: Date.parse(AFTER),
+        });
+        assert.equal(res.state, ok ? "REVIEWED" : "REVIEW-INVALID", res.reason);
+        if (!ok) assert.equal(res.reason, reason);
+      });
+
+      it(`derivation: ${title}`, () => {
+        const build = newKey(lifecycle);
+        const human = newKey();
+        const att = signed(build, DERIVATION_TYPE, issuedAt, signedAt, {
+          subjects: [{ path: "a.html", digest }],
+          derivation: { schema_version: "1", inputs: [{ path: "a.md", digest, reviews: [reviewBy(human, BEFORE)] }] },
+        });
+        const res = checkDerivation({
+          att,
+          keysDoc: { keys: [build.entry, human.entry] },
+          roles: { isHuman: () => true, isBuild: () => true, endorserOf: () => human.keyId },
+          now: Date.parse(AFTER),
+        });
+        assert.equal(res.ok, ok, res.reason);
+        if (!ok) assert.deepEqual([res.code, res.reason], [4, reason]);
+      });
+
+      it(`remote endorsement: ${title}`, () => {
+        const k = newKey(lifecycle);
+        const att = endorsementBy(k, newKey().keyId, issuedAt, signedAt);
+        assert.equal(verifyEndorsementAttestation(att, { keys: [k.entry] }).ok, ok);
+      });
+
+      it(`build-signing role grant: ${title}`, () => {
+        const human = newKey(lifecycle);
+        const build = newKey();
+        const roles = makeRoles({
+          config: { keys: { human: { key_id: human.keyId } } },
+          keysDoc: { keys: [human.entry, build.entry] },
+          endorsements: [endorsementBy(human, build.keyId, issuedAt, signedAt)],
+        });
+        assert.equal(roles.isBuild(build.keyId), ok);
+        assert.equal(roles.endorserOf(build.keyId), ok ? human.keyId : null);
+      });
+    }
+  }
+});
