@@ -15,7 +15,7 @@ import {
   keyIdFromPublicKey,
   publicKeyFromPrivatePem,
 } from "./crypto.mjs";
-import { loadProject, PATHS, writeConfig } from "./config.mjs";
+import { loadProject, PATHS, writeConfig, writeFileAtomic } from "./config.mjs";
 import { createHouseKeyItem } from "./onepassword.mjs";
 import { runEndorse } from "./endorse.mjs";
 
@@ -313,22 +313,31 @@ export function cmdKeysRotate(args, deps = {}) {
   }
   // keys.json and config.json must land together: if the second write fails
   // after the first, the still-configured signer would already be retired and
-  // signing would break. On any failure restore both documents.
+  // signing would break. Writes are atomic, so only a file that did change
+  // needs restoring.
   try {
-    writeFileSync(project.keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
+    writeFileAtomic(project.keysPath, JSON.stringify(keysDoc, null, 2) + "\n");
     writeConfig(project.configPath, project.config);
   } catch (e) {
-    try {
-      writeFileSync(project.keysPath, prevKeysRaw);
-    } catch {
-      /* best-effort rollback */
+    const unrestored = [];
+    for (const [path, prev] of [
+      [project.keysPath, prevKeysRaw],
+      [project.configPath, prevConfigRaw],
+    ]) {
+      try {
+        if (readFileSync(path, "utf8") !== prev) writeFileAtomic(path, prev);
+      } catch (restoreError) {
+        unrestored.push(`${path} (${restoreError.message})`);
+      }
     }
-    try {
-      writeFileSync(project.configPath, prevConfigRaw);
-    } catch {
-      /* best-effort rollback */
+    if (unrestored.length) {
+      err(
+        `INVALID: rotation failed (${e.message}) AND ROLLBACK FAILED for ${unrestored.join(", ")}; ` +
+          "restore these files from version control before signing",
+      );
+    } else {
+      err(`INVALID: rotation aborted and the previous key state was restored (${e.message})`);
     }
-    err(`INVALID: rotation aborted and the previous key state was restored (${e.message})`);
     return EXIT.usage;
   }
 

@@ -55,6 +55,9 @@ function usage(msg) {
 
 Common (uses .innsigle/ + local key or 1Password + optional ~/.config/innsigle/config.json):
   innsigle init (--local | --onepassword) [--build-key] --site-url https://example.com
+                                       # choose custody: gitignored file or 1Password
+  innsigle init --build-key            # enroll a CI build key in an initialized repo
+  innsigle init --force [--issuer-name <name>] [--site-url <url>]   # metadata only, keys kept
   innsigle seal <content-file> [--kind model-primary|human-authored|mixed]
                 [--force] [--debug-claim] [--op-account <account>]
   innsigle seal <file> --auto [--yes] [--save-colo] [--provenance-uri <uri>] [--harness auto|claude-code|antigravity|codex|cursor|gemini|opencode]
@@ -102,7 +105,7 @@ Low-level:
            both print human_input=NN% (declared, method hi1) when the colophon
            carries the optional human-input measure; seal refuses a measure
            whose percent does not recompute from its own recorded counts
-  init     house key in 1Password; repo state under .innsigle/ only
+  init     house key in a local file or 1Password; repo state under .innsigle/ only
 `);
   process.exit(EXIT.usage);
 }

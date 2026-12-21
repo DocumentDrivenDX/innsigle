@@ -196,6 +196,71 @@ describe("rotation writes keys.json and config.json atomically enough", () => {
   });
 });
 
+describe("review follow-ups", () => {
+  const env = { ...process.env, INNSIGLE_CONFIG_HOME: mkdtempSync(join(tmpdir(), "innsigle-home-")) };
+
+  function withRepo(extra, fn) {
+    const repo = mkdtempSync(join(tmpdir(), "innsigle-followup-"));
+    const inRepo = (args) => run(args, { cwd: repo, env });
+    try {
+      const init = inRepo(["init", "--local", "--issuer-id", "f-house", ...extra]);
+      assert.equal(init.status, 0, init.stderr);
+      fn(repo, inRepo, (p) => readFileSync(join(repo, ".innsigle", p), "utf8"));
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  it("leaves config.json intact when its writes are partial and keep failing", () => {
+    withRepo([], (repo, inRepo, read) => {
+      const preload = join(repo, "partial-write.mjs");
+      writeFileSync(
+        preload,
+        `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const write = fs.writeFileSync;
+fs.writeFileSync = (path, data, ...rest) => {
+  if (!String(path).includes("config.json")) return write(path, data, ...rest);
+  write(path, String(data).slice(0, 10));
+  throw new Error("ENOSPC: simulated");
+};
+syncBuiltinESMExports();
+`,
+      );
+      const before = [read("config.json"), read("public/keys.json")];
+      const r = spawnSync(process.execPath, ["--preload", preload, cli, "keys", "rotate", "--local"], {
+        cwd: repo,
+        env,
+        encoding: "utf8",
+      });
+      assert.match(r.stderr, /simulated/);
+      assert.deepEqual([read("config.json"), read("public/keys.json")], before);
+    });
+  });
+
+  it("refuses init --build-key when the active build key is at a versioned path", () => {
+    withRepo([], (repo, inRepo, read) => {
+      assert.equal(inRepo(["keys", "rotate", "--role", "build"]).status, 0);
+      const before = [read("config.json"), read("public/keys.json")];
+      const r = inRepo(["init", "--build-key"]);
+      assert.match(r.stderr, /already configured/);
+      assert.notEqual(r.status, 0);
+      assert.deepEqual([read("config.json"), read("public/keys.json")], before);
+    });
+  });
+
+  it("bare --force renames the public issuer and rejects options it would skip", () => {
+    withRepo([], (repo, inRepo, read) => {
+      const r = inRepo(["init", "--force", "--issuer-name", "Renamed"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(JSON.parse(read("public/keys.json")).issuer_name, "Renamed");
+      const skipped = inRepo(["init", "--force", "--build-key", "--issuer-name", "Again"]);
+      assert.notEqual(skipped.status, 0);
+      assert.match(skipped.stderr, /cannot apply --build-key/);
+    });
+  });
+});
+
 describe("init refuses to overwrite surviving key material", () => {
   it("refuses init when keys remain but config.json is gone, even with --force", () => {
     const repo = mkdtempSync(join(tmpdir(), "innsigle-nocfg-repo-"));

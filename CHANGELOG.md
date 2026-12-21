@@ -40,6 +40,11 @@
   (`issuer.name`, `issuer.key_url`); minting a replacement key is done with
   `innsigle keys rotate`.
 
+- **Rotation, build enrollment, and refresh edge cases:** `config.json` and
+  `keys.json` are replaced atomically on rotation and a failed rollback is
+  reported; `init --build-key` refuses when an active build key is configured;
+  `init --force` needs no custody flag, renames the public `issuer_name` too,
+  and rejects options it would skip.
 - **`seal --all`** now respects `<content-dir>/colo.json`, `.innsigle/colo.json`,
   and preserves existing custom colophons of matching composition when re-sealing
   changed files.
