@@ -220,6 +220,22 @@ export function cmdKeysRotate(args, deps = {}) {
   const useOp = args.includes("--onepassword") || args.includes("--1password");
   const useLocal = args.includes("--local") || (!useOp && (role === "build" || !project.config.onepassword?.private_key_ref));
 
+  // Rotation must never publish a public key whose private half lands nowhere:
+  // every custody combination below stores the new private key somewhere, or we
+  // refuse before touching keys.json / config.json.
+  if (useOp && role !== "human") {
+    err("INVALID: --onepassword custody applies only to --role human; build keys use --local");
+    return EXIT.usage;
+  }
+  if (!useOp && !useLocal) {
+    err(
+      "INVALID: this house uses 1Password custody (config.json \u2192 onepassword.private_key_ref); " +
+        "rotating without --onepassword or --local would publish a new public key while discarding " +
+        "the private half. Pass --onepassword (keep 1Password custody) or --local (gitignored local key).",
+    );
+    return EXIT.usage;
+  }
+
   const ts = nowIso();
   const { publicKeyRaw, privateKeyPem, keyId } = generateEd25519();
   const publicKeyB64 = b64url(publicKeyRaw);

@@ -27,6 +27,19 @@
 
 ### Fixed
 
+- **`keys rotate` no longer discards the private half of a rotated key:** on a
+  1Password-backed house (`config.json` → `onepassword.private_key_ref`),
+  rotating without `--onepassword` or `--local` used to publish a new public
+  key while the new private key was stored nowhere; it now refuses up front,
+  before touching `keys.json` or `config.json`. `--onepassword` combined with
+  `--role build` (which has no 1Password custody path) is refused as well.
+- **`init --force` preserves issuer keys:** re-running `init --force` on an
+  initialized repo used to mint a fresh keypair, overwrite the local private
+  key, and replace `keys.json`, orphaning historical seals despite the error
+  text promising keys survive. It now refreshes editable metadata only
+  (`issuer.name`, `issuer.key_url`); minting a replacement key is done with
+  `innsigle keys rotate`.
+
 - **`seal --all`** now respects `<content-dir>/colo.json`, `.innsigle/colo.json`,
   and preserves existing custom colophons of matching composition when re-sealing
   changed files.

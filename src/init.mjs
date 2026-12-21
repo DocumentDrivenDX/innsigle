@@ -136,11 +136,18 @@ export function runInit(args, deps) {
     });
   }
 
-  if (existsSync(configPath) && !args.includes("--force")) {
-    err(
-      `INVALID: ${PATHS.config} already exists (use --force to replace metadata; does not delete existing keys)`,
-    );
-    return 1;
+  if (existsSync(configPath)) {
+    if (!args.includes("--force")) {
+      err(
+        `INVALID: ${PATHS.config} already exists (use --force to refresh metadata; keys are never replaced)`,
+      );
+      return 1;
+    }
+    // Re-running init on an initialized repo must never mint a new issuer
+    // keypair or overwrite keys.json / the local private key: that would
+    // orphan historical seals and destroy the old private half. --force here
+    // refreshes editable metadata only.
+    return refreshMetadata({ configPath, args, log, err });
   }
 
   const issuerId = arg(args, "--issuer-id") || defaultIssuerId(dir);
@@ -332,6 +339,50 @@ export function runInit(args, deps) {
       "next: innsigle seal --all && innsigle publish <site-root>  (see .innsigle/AGENTS.md)",
     );
   }
+  return 0;
+}
+
+/**
+ * `init --force` on an already-initialized repo: update issuer metadata only.
+ * Never touches keys.json, the local private key, or 1Password.
+ */
+function refreshMetadata({ configPath, args, log, err }) {
+  let config;
+  try {
+    config = JSON.parse(readFileSync(configPath, "utf8"));
+  } catch (e) {
+    err(`INVALID: cannot parse ${PATHS.config}: ${e.message}`);
+    return 1;
+  }
+  const issuerName = arg(args, "--issuer-name");
+  if (issuerName && config.issuer?.name !== issuerName) {
+    config.issuer.name = issuerName;
+    log(`ok: updated issuer.name`);
+  }
+  const siteUrl = arg(args, "--site-url") || arg(args, "--key-url-base");
+  let keyUrl = arg(args, "--key-url");
+  if (!keyUrl && siteUrl) {
+    keyUrl = `${siteUrl.replace(/\/+$/, "")}/.well-known/innsigle/keys.json`;
+  }
+  if (keyUrl && config.issuer?.key_url !== keyUrl) {
+    try {
+      const u = new URL(keyUrl);
+      if (u.protocol !== "https:" && u.protocol !== "http:" && u.protocol !== "file:") {
+        err("INVALID: --key-url must be absolute https (or http/file for tests)");
+        return 5;
+      }
+    } catch {
+      err("INVALID: --key-url must be an absolute URL");
+      return 5;
+    }
+    config.issuer.key_url = keyUrl;
+    log(`ok: updated issuer.key_url`);
+  }
+  writeConfig(configPath, config);
+  log(`ok: refreshed metadata only — existing keys, ${PATHS.keys}, and private key untouched`);
+  log(
+    "next: to mint a new signing key run: innsigle keys rotate --role human [--onepassword|--local]",
+  );
   return 0;
 }
 

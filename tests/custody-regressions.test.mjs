@@ -1,0 +1,164 @@
+/**
+ * Regression tests for audit findings 2 and 3 (grok-audit 2026-12-21):
+ *   2. `keys rotate --role human` on a 1Password-backed house published a new
+ *      public key while discarding the private half (neither --onepassword nor
+ *      --local was stored anywhere).
+ *   3. `init --force` replaced the issuer document and overwrote the local
+ *      house private key even though its own error text promises keys survive.
+ *
+ * Uses temporary directories and tests/fixtures/fake-op.mjs only — never the
+ * real `op` CLI, keyrings, or the user's home configuration.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const cli = join(root, "src/cli.mjs");
+const fakeOp = join(root, "tests", "fixtures", "fake-op.mjs");
+
+function run(args, opts = {}) {
+  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", ...opts });
+}
+
+/** Wrapper script pointing innsigle at the fake op with a private store. */
+function stubOp() {
+  const dir = mkdtempSync(join(tmpdir(), "innsigle-custody-"));
+  const store = join(dir, "store");
+  const wrapper = join(dir, "op");
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\nexport INNSIGLE_FAKE_OP_STORE="${store}"\nexec "${process.execPath}" "${fakeOp}" "$@"\n`,
+  );
+  chmodSync(wrapper, 0o755);
+  return { dir, store, wrapper };
+}
+
+function initOnePassword(repo, wrapper) {
+  return run(
+    [
+      "init",
+      "--onepassword",
+      "--dir",
+      repo,
+      "--site-url",
+      "https://custody.example",
+      "--issuer-id",
+      "custody-house",
+      "--issuer-name",
+      "Custody House",
+      "--vault",
+      "Private",
+    ],
+    { cwd: repo, env: { ...process.env, INNSIGLE_OP_BIN: wrapper } },
+  );
+}
+
+describe("keys rotate keeps custody honest (audit finding 2)", () => {
+  it("refuses to rotate a 1Password-backed human key when no custody is selected", () => {
+    const { dir: opDir, wrapper } = stubOp();
+    const repo = mkdtempSync(join(tmpdir(), "innsigle-f2-repo-"));
+    try {
+      const init = initOnePassword(repo, wrapper);
+      assert.equal(init.status, 0, init.stderr + init.stdout);
+
+      const keysPath = join(repo, ".innsigle/public/keys.json");
+      const configPath = join(repo, ".innsigle/config.json");
+      const keysBefore = readFileSync(keysPath, "utf8");
+      const configBefore = readFileSync(configPath, "utf8");
+
+      // Documented invocation: `innsigle keys rotate --role human` with neither
+      // --local nor --onepassword must NOT publish a new public key whose
+      // private half lands nowhere.
+      const r = run(["keys", "rotate", "--role", "human"], {
+        cwd: repo,
+        env: { ...process.env, INNSIGLE_OP_BIN: wrapper },
+      });
+      assert.notEqual(r.status, 0, "rotate must refuse instead of discarding the private key");
+      assert.match(r.stderr, /--onepassword|--local/i);
+      assert.equal(readFileSync(keysPath, "utf8"), keysBefore, "keys.json must not change");
+      assert.equal(readFileSync(configPath, "utf8"), configBefore, "config.json must not change");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(opDir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses --onepassword combined with --role build, which stores no private key", () => {
+    const { dir: opDir, wrapper } = stubOp();
+    const repo = mkdtempSync(join(tmpdir(), "innsigle-f2-build-"));
+    try {
+      const init = initOnePassword(repo, wrapper);
+      assert.equal(init.status, 0, init.stderr + init.stdout);
+      const keysPath = join(repo, ".innsigle/public/keys.json");
+      const keysBefore = readFileSync(keysPath, "utf8");
+
+      const r = run(["keys", "rotate", "--role", "build", "--onepassword"], {
+        cwd: repo,
+        env: { ...process.env, INNSIGLE_OP_BIN: wrapper },
+      });
+      assert.notEqual(r.status, 0, "build rotation cannot use 1Password custody");
+      assert.equal(readFileSync(keysPath, "utf8"), keysBefore, "keys.json must not change");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(opDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("init --force preserves issuer keys (audit finding 3)", () => {
+  it("refreshes metadata only: keys.json and the local private key survive", () => {
+    const repo = mkdtempSync(join(tmpdir(), "innsigle-f3-repo-"));
+    try {
+      const init = run(
+        [
+          "init",
+          "--local",
+          "--dir",
+          repo,
+          "--site-url",
+          "https://first.example",
+          "--issuer-id",
+          "force-house",
+          "--issuer-name",
+          "Force House",
+        ],
+        { cwd: repo },
+      );
+      assert.equal(init.status, 0, init.stderr + init.stdout);
+
+      const keysPath = join(repo, ".innsigle/public/keys.json");
+      const configPath = join(repo, ".innsigle/config.json");
+      const privPath = join(repo, ".innsigle/keys/human/ed25519.priv.pem");
+      const keysBefore = readFileSync(keysPath, "utf8");
+      const privBefore = readFileSync(privPath, "utf8");
+      const cfgBefore = JSON.parse(readFileSync(configPath, "utf8"));
+
+      const r = run(
+        ["init", "--local", "--force", "--dir", repo, "--site-url", "https://second.example"],
+        { cwd: repo },
+      );
+      assert.equal(r.status, 0, r.stderr + r.stdout);
+
+      assert.equal(readFileSync(keysPath, "utf8"), keysBefore, "keys.json must not be replaced");
+      assert.equal(readFileSync(privPath, "utf8"), privBefore, "private key must not be overwritten");
+      const cfgAfter = JSON.parse(readFileSync(configPath, "utf8"));
+      assert.equal(cfgAfter.issuer.key_id, cfgBefore.issuer.key_id, "key_id must not change");
+      assert.equal(cfgAfter.issuer.public_key, cfgBefore.issuer.public_key);
+      // Metadata the operator asked for IS refreshed.
+      assert.equal(cfgAfter.issuer.key_url, "https://second.example/.well-known/innsigle/keys.json");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
