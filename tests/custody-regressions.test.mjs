@@ -216,15 +216,17 @@ describe("review follow-ups", () => {
       const preload = join(repo, "partial-write.mjs");
       writeFileSync(
         preload,
-        `import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-const write = fs.writeFileSync;
-fs.writeFileSync = (path, data, ...rest) => {
-  if (!String(path).includes("config.json")) return write(path, data, ...rest);
-  write(path, String(data).slice(0, 10));
+        // mock.module, not syncBuiltinESMExports: Bun 1.4 (CI) does not
+        // propagate the latter to named imports.
+        `import { mock } from "bun:test";
+import * as fs from "node:fs";
+const real = { ...fs };
+const writeFileSync = (path, data, ...rest) => {
+  if (!String(path).includes("config.json")) return real.writeFileSync(path, data, ...rest);
+  real.writeFileSync(path, String(data).slice(0, 10));
   throw new Error("ENOSPC: simulated");
 };
-syncBuiltinESMExports();
+mock.module("node:fs", () => ({ ...real, writeFileSync }));
 `,
       );
       const before = [read("config.json"), read("public/keys.json")];
