@@ -27,6 +27,24 @@
 
 ### Fixed
 
+- **Key status is decided from the signed `payload.issued_at`:** `verify`,
+  `status`, review, derivation and remote endorsement checks used to judge
+  `retired_at` and superseded `revoked_at` against the envelope's
+  `signatures[].signed_at`, which no signature covers, so editing it could move
+  a claim to before the key event. `signed_at` is no longer consulted, and a
+  claim signed after a rotation stays valid if it was issued before it.
+- **Retirement and supersession apply consistently:** a superseded revocation
+  no longer re-admits claims issued after the key's earlier `retired_at`; the
+  browser verifier now honors `retired_at` and no longer accepts every
+  superseded-revoked key regardless of date; `build-signing` endorsements grant
+  roles under the same rule (an endorsement issued after the endorser's
+  retirement no longer counts; one issued before a superseded revocation now
+  does). A `retired_at` that is set but unparsable now fails closed (it used to
+  be ignored).
+- **Caveat, backdating:** `issued_at` is chosen by the signer. Whoever holds a
+  retired or superseded private key can still sign a claim dated before the key
+  event, and it will verify. Revoke a leaked key with `--reason compromised`.
+
 - **`keys rotate` no longer discards the private half of a rotated key:** on a
   1Password-backed house (`config.json` → `onepassword.private_key_ref`),
   rotating without `--onepassword` or `--local` used to publish a new public

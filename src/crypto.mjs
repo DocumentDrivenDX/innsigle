@@ -54,37 +54,48 @@ export function publicKeyFromPrivatePem(privateKeyPem) {
 }
 
 /**
- * Check whether an issuer key is acceptable for a signature made at `signedAt`.
+ * Check whether an issuer key is acceptable for a seal made at `issuedAt`.
+ *
+ * Key-status decisions use the *signed* timestamp: CONTRACT-001 signs
+ * SHA-256(JCS(payload)), so `payload.issued_at` cannot be edited without
+ * breaking the signature. The envelope's `signatures[].signed_at` sits
+ * outside the signature and is never consulted; a claim signed well after
+ * "claim build" (e.g. after the key was retired or revoked) stays valid as
+ * long as its signed `issued_at` precedes the key event.
  *
  * - `revoked_at`: hard revocation (fail closed) unless `revocation_reason` is
- *   explicitly `"superseded"` and `signedAt` is strictly before `revoked_at`.
+ *   explicitly `"superseded"` and the seal is strictly before `revoked_at` and
+ *   also before `retired_at`, when that is set.
  * - `retired_at`: routine rotation — seals dated strictly before `retired_at`
- *   remain verifiable, while anything signed at/after `retired_at` fails.
+ *   remain verifiable, while anything sealed at/after `retired_at` fails.
+ * - Revocation decides the reason when both are set (`revoked_key`).
+ * - An unreadable `issued_at`, `revoked_at` or `retired_at` fails closed
+ *   wherever it is needed for the decision.
+ *
+ * The browser verifier (docs/website/static/verify-widget.js) repeats these
+ * rules; change both together.
+ *
+ * Note: someone holding a retired or superseded private key can still backdate
+ * a new seal's `issued_at`; that trust trade-off is accepted by design.
  *
  * @param {object} key
- * @param {string} [signedAt]
+ * @param {string} [issuedAt] signed payload timestamp
  * @returns {{ ok: boolean, reason?: string, note?: string }}
  */
-export function checkKeyStatus(key, signedAt) {
-  const signedMs = typeof signedAt === "string" ? Date.parse(signedAt) : NaN;
+export function checkKeyStatus(key, issuedAt) {
+  // Comparisons with NaN are false, so anything unreadable fails closed.
+  const issuedMs = typeof issuedAt === "string" ? Date.parse(issuedAt) : NaN;
+  const retired = key?.retired_at != null;
+  const retiredMs = typeof key?.retired_at === "string" ? Date.parse(key.retired_at) : NaN;
+  const beforeRetirement = !retired || issuedMs < retiredMs;
   if (key?.revoked_at) {
-    const revMs = Date.parse(key.revoked_at);
-    if (
-      key.revocation_reason === "superseded" &&
-      !Number.isNaN(signedMs) &&
-      !Number.isNaN(revMs) &&
-      signedMs < revMs
-    ) {
+    if (key.revocation_reason === "superseded" && issuedMs < Date.parse(key.revoked_at) && beforeRetirement) {
       return { ok: true, note: "key_superseded_after_sign" };
     }
     return { ok: false, reason: "revoked_key" };
   }
-  if (key?.retired_at) {
-    const retMs = Date.parse(key.retired_at);
-    if (!Number.isNaN(retMs) && (Number.isNaN(signedMs) || signedMs >= retMs)) {
-      return { ok: false, reason: "retired_key" };
-    }
-    return { ok: true, note: "key_retired_after_sign" };
+  if (retired) {
+    return beforeRetirement ? { ok: true, note: "key_retired_after_sign" } : { ok: false, reason: "retired_key" };
   }
   return { ok: true };
 }

@@ -111,11 +111,16 @@ describe("init --local, --build-key, and keys lifecycle", () => {
       assert.equal(r.status, 0, r.stderr + r.stdout);
       assert.match(r.stdout, /review=REVIEWED by Bob/);
 
-      // Rotate human key: historical seal stays VALID because old key is marked retired_at
-      // Wait 1.1s? Instead test via deterministic timestamp check or verify old seal still valid
+      // Rotate human key: historical seal stays VALID because old key is marked retired_at.
+      // Backdate the *signed* issued_at (and the matching envelope signed_at) and
+      // re-sign: the envelope timestamp alone is unauthenticated and no longer
+      // consulted for key status.
       const oldAttPath = join(repo, ".innsigle/public/claims/a-md.attestation.json");
       const oldAtt = JSON.parse(readFileSync(oldAttPath, "utf8"));
+      const humanPem = readFileSync(join(repo, cfg.keys.human.signing_key), "utf8");
+      oldAtt.payload.issued_at = "2020-01-01T00:00:00Z";
       oldAtt.signatures[0].signed_at = "2020-01-01T00:00:00Z";
+      oldAtt.signatures[0].sig = b64url(signPayload(oldAtt.payload, humanPem));
       writeFileSync(oldAttPath, JSON.stringify(oldAtt, null, 2) + "\n");
       r = run(["keys", "rotate", "--role", "human", "--local"], { cwd: repo });
       assert.equal(r.status, 0, r.stderr);

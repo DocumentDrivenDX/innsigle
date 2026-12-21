@@ -131,7 +131,9 @@ export function makeRoles({ config, keysDoc, endorsements = [] }) {
     if (pl?.type !== ENDORSEMENT_TYPE) continue;
     const sb = att.signatures?.[0];
     const key = keys.find((k) => k.key_id === sb?.key_id);
-    if (!key || key.revoked_at || pl.issuer?.key_id !== sb.key_id) continue;
+    if (!key || pl.issuer?.key_id !== sb.key_id) continue;
+    // Same lifecycle rule as claims: decided from the signed issued_at.
+    if (!checkKeyStatus(key, pl.issued_at).ok) continue;
     // Bind the endorser key_id to its listed public-key fingerprint before any role grant.
     if (!keyEntryIsBound(key, sb.key_id)) continue;
     let ok = false;
@@ -215,7 +217,7 @@ export function checkReview({ review, keysDoc, roles, contentDigest, now }) {
   const key = keysDoc?.keys?.find((k) => k.key_id === sb.key_id);
   if (!key) return bad("unknown_key");
   if (!keyEntryIsBound(key, sb.key_id)) return bad("key_fingerprint_mismatch");
-  const keyStatus = checkKeyStatus(key, sb.signed_at || pl.issued_at);
+  const keyStatus = checkKeyStatus(key, pl.issued_at);
   if (!keyStatus.ok) return bad(keyStatus.reason);
   let ok = false;
   try {

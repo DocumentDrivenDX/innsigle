@@ -49,8 +49,17 @@ async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }
   }
   const key = (keysDoc?.keys || []).find((k) => k.key_id === sigBlock.key_id);
   if (!key) return { ok: false, reason: `unknown_key: ${sigBlock.key_id}` };
-  if (key.revoked_at && key.revocation_reason !== "superseded") {
-    return { ok: false, reason: `revoked_key: revoked at ${key.revoked_at}` };
+  // Same rules as checkKeyStatus (src/crypto.mjs), from the signed issued_at.
+  const issuedMs = typeof payload.issued_at === "string" ? Date.parse(payload.issued_at) : NaN;
+  const retired = key.retired_at != null;
+  const retiredMs = typeof key.retired_at === "string" ? Date.parse(key.retired_at) : NaN;
+  const beforeRetirement = !retired || issuedMs < retiredMs;
+  if (key.revoked_at) {
+    if (!(key.revocation_reason === "superseded" && issuedMs < Date.parse(key.revoked_at) && beforeRetirement)) {
+      return { ok: false, reason: `revoked_key: revoked at ${key.revoked_at}` };
+    }
+  } else if (!beforeRetirement) {
+    return { ok: false, reason: `retired_key: retired at ${key.retired_at}` };
   }
 
   const subject = payload.subjects?.[0];
