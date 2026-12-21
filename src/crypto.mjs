@@ -27,6 +27,23 @@ export function keyIdFromPublicKey(publicKeyRaw) {
   return `ed25519:${sha256Hex(raw).slice(0, 32)}`;
 }
 
+/**
+ * True when a keys-document entry's `key_id` equals the CONTRACT-001 fingerprint
+ * of its listed 32-byte public key bytes (CONTRACT-001 binds identity to the
+ * fingerprint, so an id reused over different bytes must never be trusted).
+ */
+export function keyEntryIsBound(key, keyId) {
+  if (!key || typeof key.public_key !== "string") return false;
+  let raw;
+  try {
+    raw = b64urlDecode(key.public_key);
+  } catch {
+    return false;
+  }
+  if (raw.length !== 32) return false;
+  return keyIdFromPublicKey(raw) === keyId;
+}
+
 /** Derive the public key (raw 32 bytes) and key_id from an Ed25519 private key PEM. */
 export function publicKeyFromPrivatePem(privateKeyPem) {
   const priv = createPrivateKey(privateKeyPem);
