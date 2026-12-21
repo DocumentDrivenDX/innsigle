@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { jcs } from "./canonical.mjs";
-import { b64url, b64urlDecode, checkKeyStatus, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
+import { b64url, b64urlDecode, checkKeyStatus, keyEntryIsBound, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
 import {
   PATHS,
   defaultAttestationPath,
@@ -132,6 +132,8 @@ export function makeRoles({ config, keysDoc, endorsements = [] }) {
     const sb = att.signatures?.[0];
     const key = keys.find((k) => k.key_id === sb?.key_id);
     if (!key || key.revoked_at || pl.issuer?.key_id !== sb.key_id) continue;
+    // Bind the endorser key_id to its listed public-key fingerprint before any role grant.
+    if (!keyEntryIsBound(key, sb.key_id)) continue;
     let ok = false;
     try {
       ok = verifyPayload(pl, b64urlDecode(sb.sig), b64urlDecode(key.public_key));
@@ -212,6 +214,7 @@ export function checkReview({ review, keysDoc, roles, contentDigest, now }) {
   if (sb.key_id !== pl.issuer.key_id) return bad("key_mismatch");
   const key = keysDoc?.keys?.find((k) => k.key_id === sb.key_id);
   if (!key) return bad("unknown_key");
+  if (!keyEntryIsBound(key, sb.key_id)) return bad("key_fingerprint_mismatch");
   const keyStatus = checkKeyStatus(key, sb.signed_at || pl.issued_at);
   if (!keyStatus.ok) return bad(keyStatus.reason);
   let ok = false;

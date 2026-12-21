@@ -7,6 +7,7 @@ import {
   b64urlDecode,
   checkKeyStatus,
   generateEd25519,
+  keyIdFromPublicKey,
   publicKeyFromPrivatePem,
   sha256Hex,
   signPayload,
@@ -493,6 +494,10 @@ async function cmdVerify(args) {
   const pubRaw = b64urlDecode(key.public_key || "");
   if (pubRaw.length !== 32) {
     console.error("INVALID: bad_key (public_key must be 32 raw Ed25519 bytes)");
+    process.exit(EXIT.badKey);
+  }
+  if (keyIdFromPublicKey(pubRaw) !== sigBlock.key_id) {
+    console.error("INVALID: key_fingerprint_mismatch (issuer key_id is not the fingerprint of the listed public key)");
     process.exit(EXIT.badKey);
   }
   const contentHash = sha256Hex(contentBytes);

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { b64urlDecode, checkKeyStatus, sha256Hex, verifyPayload } from "./crypto.mjs";
+import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
 import { validateHumanInput } from "./provenance/index.mjs";
 import {
@@ -50,6 +50,9 @@ export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   }
   const pubRaw = b64urlDecode(key.public_key || "");
   if (pubRaw.length !== 32) return { ok: false, reason: "bad_key" };
+  if (keyIdFromPublicKey(pubRaw) !== sigBlock.key_id) {
+    return { ok: false, reason: "key_fingerprint_mismatch" };
+  }
   let ok = false;
   try {
     ok = verifyPayload(payload, b64urlDecode(sigBlock.sig || ""), pubRaw);

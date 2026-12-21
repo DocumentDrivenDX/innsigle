@@ -13,7 +13,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { b64url, generateEd25519, sha256Hex, signPayload } from "../src/crypto.mjs";
-import { checkTrustPath, loadRemoteVerifyInputs } from "../src/verify-remote.mjs";
+import { checkTrustPath, loadRemoteVerifyInputs, verifyEndorsementAttestation } from "../src/verify-remote.mjs";
+import { checkAttestation } from "../src/status.mjs";
 import { renderColophonHtml } from "../src/site-pages.mjs";
 import {
   detectExtraHarness,
@@ -598,5 +599,135 @@ describe("colophon rendering, brand compliance, and social PNG marks", () => {
       const buf = readFileSync(p);
       assert.equal(buf.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
     }
+  });
+});
+
+describe("key_id fingerprint binding on the verify path", () => {
+  it("rejects an issuer key whose key_id is not the fingerprint of its listed public key (pin bypass)", () => {
+    const repo = makeTempRepo("innsigle-binding-");
+    try {
+      // Throwaway keys in a temp directory only; no real keyring is touched.
+      const victimK = generateEd25519();
+      const attackerK = generateEd25519();
+      const contentBytes = Buffer.from("<p>hello</p>\n");
+      const contentPath = join(repo, "page.html");
+      writeFileSync(contentPath, contentBytes);
+
+      // Attacker keys document: reuses the victim's key_id but lists the
+      // attacker's 32-byte public key under it.
+      const keysPath = join(repo, "keys.json");
+      const keysDoc = {
+        innsigle_issuer: "1",
+        issuer_id: "victim",
+        issuer_name: "Victim House",
+        keys: [
+          { key_id: victimK.keyId, alg: "ed25519", public_key: b64url(attackerK.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: null },
+        ],
+        endorsements: [],
+      };
+      writeFileSync(keysPath, JSON.stringify(keysDoc));
+
+      // Claim signed with the attacker private key, naming the victim key_id.
+      const claim = {
+        innsigle: "1",
+        type: "https://innsigle.dev/claim/colophon/v1",
+        issued_at: "2026-01-01T00:00:00Z",
+        issuer: { id: "victim", name: "Victim House", key_id: victimK.keyId, key_url: "https://victim.example/keys.json" },
+        subjects: [{ digest: { alg: "sha256", value: sha256Hex(contentBytes) } }],
+        colophon: { schema_version: "1", composition: "human-authored", ingredients: [{ kind: "human", name: "Attacker" }] },
+      };
+      const att = {
+        payload: claim,
+        payload_encoding: "json",
+        signatures: [{ key_id: victimK.keyId, alg: "ed25519", sig: b64url(signPayload(claim, attackerK.privateKeyPem)), signed_at: "2026-01-01T00:00:00Z" }],
+      };
+      const attPath = join(repo, "att.attestation.json");
+      writeFileSync(attPath, JSON.stringify(att));
+
+      const r = run([
+        "verify",
+        "--attestation", attPath,
+        "--content", contentPath,
+        "--keys", keysPath,
+        "--pin", victimK.keyId,
+      ]);
+      assert.notEqual(r.status, 0, `expected rejection, got:\n${r.stdout}\n${r.stderr}`);
+      assert.match(r.stderr, /key_fingerprint_mismatch/);
+      assert.ok(!r.stdout.includes("VALID"), "must not print VALID for an unbound key_id");
+      assert.ok(!r.stdout.includes("trust="), "must not report trust for an unbound key_id");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects endorsement attestations whose endorser key_id does not bind to the listed public key", async () => {
+    const victimK = generateEd25519();
+    const attackerK = generateEd25519();
+    const targetK = generateEd25519();
+
+    const endorsePayload = {
+      innsigle: "1",
+      type: "https://innsigle.dev/claim/key-endorsement/v1",
+      issued_at: "2026-01-01T00:00:00Z",
+      issuer: { id: "victim", name: "Victim", key_id: victimK.keyId, key_url: "https://victim.example/keys.json" },
+      endorsement: {
+        subject_key_id: targetK.keyId,
+        subject_key_url: "https://target.example/keys.json",
+        level: "full",
+        purpose: "seal-recognition",
+      },
+    };
+    const endoAtt = {
+      payload: endorsePayload,
+      payload_encoding: "json",
+      signatures: [{ key_id: victimK.keyId, alg: "ed25519", sig: b64url(signPayload(endorsePayload, attackerK.privateKeyPem)), signed_at: "2026-01-01T00:00:00Z" }],
+    };
+    const endorserKeysDoc = {
+      innsigle_issuer: "1",
+      issuer_id: "victim",
+      issuer_name: "Victim",
+      keys: [
+        { key_id: victimK.keyId, alg: "ed25519", public_key: b64url(attackerK.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: null },
+      ],
+      endorsements: [],
+    };
+
+    const result = verifyEndorsementAttestation(endoAtt, endorserKeysDoc);
+    assert.equal(result.ok, false, "unbound endorser key_id must not verify");
+  });
+
+  it("accepts a correctly bound key and rejects checkAttestation for an unbound one", () => {
+    const k = generateEd25519();
+    const contentBytes = Buffer.from("<p>ok</p>\n");
+    const claim = {
+      innsigle: "1",
+      type: "https://innsigle.dev/claim/colophon/v1",
+      issued_at: "2026-01-01T00:00:00Z",
+      issuer: { id: "h", name: "H", key_id: k.keyId, key_url: "https://h.example/keys.json" },
+      subjects: [{ digest: { alg: "sha256", value: sha256Hex(contentBytes) } }],
+      colophon: { schema_version: "1", composition: "human-authored", ingredients: [{ kind: "human", name: "Ada" }] },
+    };
+    const att = {
+      payload: claim,
+      payload_encoding: "json",
+      signatures: [{ key_id: k.keyId, alg: "ed25519", sig: b64url(signPayload(claim, k.privateKeyPem)), signed_at: "2026-01-01T00:00:00Z" }],
+    };
+    const goodDoc = {
+      innsigle_issuer: "1",
+      issuer_id: "h",
+      issuer_name: "H",
+      keys: [{ key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), created_at: "2026-01-01T00:00:00Z", revoked_at: null }],
+      endorsements: [],
+    };
+    assert.equal(checkAttestation({ attestation: att, keysDoc: goodDoc, contentBytes }).ok, true);
+
+    const otherK = generateEd25519();
+    const badDoc = {
+      ...goodDoc,
+      keys: [{ ...goodDoc.keys[0], public_key: b64url(otherK.publicKeyRaw) }],
+    };
+    const res = checkAttestation({ attestation: att, keysDoc: badDoc, contentBytes });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, "key_fingerprint_mismatch");
   });
 });
