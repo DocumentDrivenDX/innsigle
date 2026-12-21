@@ -27,6 +27,12 @@
 
 ### Fixed
 
+- **Key identity binding on verification paths:** `innsigle verify`,
+  `checkAttestation` (`verify --all` / seal-time checks), and endorsement
+  verification now require an issuer key's `key_id` to equal the CONTRACT-001
+  SHA-256 fingerprint of its listed 32-byte Ed25519 public key; a keys-document
+  entry whose id does not match its bytes is rejected as
+  `key_fingerprint_mismatch`.
 - **`seal --all`** now respects `<content-dir>/colo.json`, `.innsigle/colo.json`,
   and preserves existing custom colophons of matching composition when re-sealing
   changed files.

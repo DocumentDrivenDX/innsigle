@@ -10,7 +10,7 @@
  *   `key-endorsement` edges (ADR-003 D5, default maxDepth=3, cycle-safe).
  */
 import { readFileSync } from "node:fs";
-import { b64urlDecode, checkKeyStatus, verifyPayload } from "./crypto.mjs";
+import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, verifyPayload } from "./crypto.mjs";
 import { ENDORSEMENT_TYPE, loadEndorsements } from "./review.mjs";
 
 export function isHttpUrl(value) {
@@ -210,6 +210,9 @@ export function verifyEndorsementAttestation(att, endorserKeysDoc) {
   if (!checkKeyStatus(key, sb.signed_at || pl.issued_at).ok) return { ok: false };
   const pubRaw = b64urlDecode(key.public_key || "");
   if (pubRaw.length !== 32) return { ok: false };
+  // Bind key_id to the listed public-key fingerprint (CONTRACT-001): a keys
+  // document entry must not reuse one key_id over another key's bytes.
+  if (keyIdFromPublicKey(pubRaw) !== sb.key_id) return { ok: false };
   let valid = false;
   try {
     valid = verifyPayload(pl, b64urlDecode(sb.sig || ""), pubRaw);
