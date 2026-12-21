@@ -145,7 +145,9 @@ describe("fetchBytes redirect policy", () => {
 
   it("refuses an https-to-http downgrade and never requests the target", async () => {
     const seen = [];
-    const fetchImpl = async (url) => {
+    let signal;
+    const fetchImpl = async (url, init) => {
+      signal = init.signal;
       seen.push(String(url));
       return redirectResponse("http://issuer.example/keys.json");
     };
@@ -153,6 +155,7 @@ describe("fetchBytes redirect policy", () => {
       fetchBytes("https://issuer.example/keys.json", { fetchImpl }),
       /refusing redirect downgrade from https to http: for https:\/\/issuer\.example\/keys\.json/,
     );
+    assert.equal(signal.aborted, true, "refusal must release the request");
     assert.deepEqual(seen, ["https://issuer.example/keys.json"]);
   });
 
@@ -161,7 +164,9 @@ describe("fetchBytes redirect policy", () => {
     // be refused: the check compares each hop with its own current URL, not
     // the start URL.
     const seen = [];
-    const fetchImpl = async (url) => {
+    let signal;
+    const fetchImpl = async (url, init) => {
+      signal = init.signal;
       seen.push(String(url));
       if (seen.length === 1) return redirectResponse("https://mirror.example/keys.json", 301);
       return redirectResponse("http://mirror.example/keys.json");
@@ -170,6 +175,7 @@ describe("fetchBytes redirect policy", () => {
       fetchBytes("http://issuer.example/keys.json", { fetchImpl }),
       /refusing redirect downgrade from https to http: for https:\/\/mirror\.example\/keys\.json/,
     );
+    assert.equal(signal.aborted, true, "refusal must release the request");
     assert.deepEqual(seen, [
       "http://issuer.example/keys.json",
       "https://mirror.example/keys.json",
@@ -183,7 +189,9 @@ describe("fetchBytes redirect policy", () => {
       "ftp://mirror.example/keys.json",
     ]) {
       const seen = [];
-      const fetchImpl = async (url) => {
+      let signal;
+      const fetchImpl = async (url, init) => {
+        signal = init.signal;
         seen.push(String(url));
         return redirectResponse(target);
       };
@@ -191,6 +199,7 @@ describe("fetchBytes redirect policy", () => {
         fetchBytes("https://issuer.example/keys.json", { fetchImpl }),
         /refusing redirect from https:\/\/issuer\.example\/keys\.json to unsupported scheme/,
       );
+      assert.equal(signal.aborted, true, "refusal must release the request");
       assert.deepEqual(
         seen,
         ["https://issuer.example/keys.json"],
@@ -201,7 +210,9 @@ describe("fetchBytes redirect policy", () => {
 
   it("refuses unparseable Location values", async () => {
     const seen = [];
-    const fetchImpl = async (url) => {
+    let signal;
+    const fetchImpl = async (url, init) => {
+      signal = init.signal;
       seen.push(String(url));
       return redirectResponse("http://[broken");
     };
@@ -209,12 +220,31 @@ describe("fetchBytes redirect policy", () => {
       fetchBytes("https://issuer.example/keys.json", { fetchImpl }),
       /invalid redirect Location "http:\/\/\[broken" from https:\/\/issuer\.example\/keys\.json/,
     );
+    assert.equal(signal.aborted, true, "refusal must release the request");
     assert.deepEqual(seen, ["https://issuer.example/keys.json"]);
+  });
+
+  it("follows exactly five redirects", async () => {
+    let calls = 0;
+    let signal;
+    const fetchImpl = async (_url, init) => {
+      signal = init.signal;
+      calls++;
+      return calls <= 5
+        ? redirectResponse(`https://hop-${calls}.example/keys.json`)
+        : new Response("fifth-hop");
+    };
+    const buf = await fetchBytes("https://issuer.example/keys.json", { fetchImpl });
+    assert.equal(buf.toString("utf8"), "fifth-hop");
+    assert.equal(calls, 6);
+    assert.equal(signal.aborted, false, "success must not abort");
   });
 
   it("stops after five redirects with a loop-safe hop limit", async () => {
     const seen = [];
-    const fetchImpl = async (url) => {
+    let signal;
+    const fetchImpl = async (url, init) => {
+      signal = init.signal;
       // Sanity cap: if the hop limit is removed this mock would spin forever
       // on microtasks and starve the test timeout; fail loudly instead.
       if (seen.length > 20) {
@@ -228,13 +258,16 @@ describe("fetchBytes redirect policy", () => {
       fetchBytes("https://issuer.example/keys.json", { fetchImpl }),
       /too many redirects fetching https:\/\/issuer\.example\/keys\.json/,
     );
+    assert.equal(signal.aborted, true, "refusal must release the request");
     // Start URL plus five redirect targets, then stop.
     assert.equal(seen.length, 6);
   });
 
   it("stops a cross-host ping-pong redirect loop at the hop limit", async () => {
     const seen = [];
-    const fetchImpl = async (url) => {
+    let signal;
+    const fetchImpl = async (url, init) => {
+      signal = init.signal;
       // Sanity cap: same guard as above so a removed hop limit fails fast.
       if (seen.length > 20) {
         throw new Error("mock fetched more than 20 URLs; hop limit appears removed");
@@ -250,19 +283,26 @@ describe("fetchBytes redirect policy", () => {
       fetchBytes("https://issuer.example/keys.json", { fetchImpl }),
       /too many redirects fetching https:\/\/issuer\.example\/keys\.json/,
     );
+    assert.equal(signal.aborted, true, "refusal must release the request");
     assert.equal(seen.length, 6);
   });
 
   it("refuses a redirect status without a Location header", async () => {
     const seen = [];
-    const fetchImpl = async (url) => {
+    let signal;
+    let cancelled = false;
+    const fetchImpl = async (url, init) => {
+      signal = init.signal;
       seen.push(String(url));
-      return redirectResponse(null);
+      const body = new ReadableStream({ cancel: () => void (cancelled = true) });
+      return new Response(body, { status: 302 });
     };
     await assert.rejects(
       fetchBytes("https://issuer.example/keys.json", { fetchImpl }),
       /HTTP 302 redirect without Location fetching https:\/\/issuer\.example\/keys\.json/,
     );
+    assert.equal(signal.aborted, true, "refusal must release the request");
+    assert.equal(cancelled, true, "refusal must cancel the redirect body");
     assert.deepEqual(seen, ["https://issuer.example/keys.json"]);
   });
 });

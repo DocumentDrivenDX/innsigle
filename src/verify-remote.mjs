@@ -34,7 +34,7 @@ const MAX_REDIRECT_HOPS = 5;
  * a hop may not downgrade https to http, and the target must stay within the
  * http(s) schemes. Bodies are bounded by `maxBytes` (checked against
  * Content-Length first, then enforced while streaming so oversized bodies
- * abort mid-transfer).
+ * abort mid-transfer). Any failure aborts the request.
  * @param {string} url
  * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number, maxBytes?: number }} [opts]
  * @returns {Promise<Buffer>}
@@ -60,13 +60,13 @@ export async function fetchBytes(url, opts = {}) {
         headers: { Accept: "*/*" },
       });
       if (REDIRECT_STATUSES.has(res.status)) {
-        const location = res.headers?.get?.("location");
-        if (!location) {
-          throw new Error(`HTTP ${res.status} redirect without Location fetching ${current.href}`);
-        }
         // Drain the redirect body so the connection can be reused/aborted cleanly.
         if (res.body && typeof res.body.cancel === "function") {
           await res.body.cancel().catch(() => {});
+        }
+        const location = res.headers?.get?.("location");
+        if (!location) {
+          throw new Error(`HTTP ${res.status} redirect without Location fetching ${current.href}`);
         }
         let next;
         try {
@@ -90,29 +90,31 @@ export async function fetchBytes(url, opts = {}) {
         continue;
       }
       if (!res.ok) {
-        ac.abort(); // Discard the unread body instead of leaving it open.
         throw new Error(`HTTP ${res.status} fetching ${url}`);
       }
       const declared = Number(res.headers?.get?.("content-length"));
       if (Number.isFinite(declared) && declared > maxBytes) {
-        ac.abort();
         throw new Error(
           `response from ${url} exceeds byte cap (${declared} > ${maxBytes} bytes)`,
         );
       }
-      return await readBoundedBody(res, maxBytes, url, ac);
+      return await readBoundedBody(res, maxBytes, url);
     }
+  } catch (err) {
+    // The one place refusals are released: discards any unread body.
+    ac.abort();
+    throw err;
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * Read a response body incrementally, aborting once it exceeds `maxBytes`.
+ * Read a response body incrementally, throwing once it exceeds `maxBytes`.
  * Responses always carry a stream body here; a bodyless success (e.g. 204)
  * yields an empty buffer.
  */
-async function readBoundedBody(res, maxBytes, url, ac) {
+async function readBoundedBody(res, maxBytes, url) {
   if (!res.body) {
     return Buffer.alloc(0);
   }
@@ -125,7 +127,6 @@ async function readBoundedBody(res, maxBytes, url, ac) {
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        ac.abort();
         throw new Error(
           `response from ${url} exceeds byte cap (> ${maxBytes} bytes)`,
         );
