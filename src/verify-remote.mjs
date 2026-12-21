@@ -18,9 +18,25 @@ export function isHttpUrl(value) {
 }
 
 /**
- * Fetch raw bytes with a timeout.
+ * Default cap on downloaded response bytes for remote verify fetches.
+ * Attestations and keys documents are small JSON; this bound stops a hostile
+ * or broken server from exhausting memory. Override via `maxBytes`.
+ */
+export const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 5;
+
+/**
+ * Fetch raw bytes with a timeout, a byte cap, and manual redirect handling:
+ * redirects are followed on any host (as native fetch would), but each hop is
+ * checked individually — at most `MAX_REDIRECT_HOPS` redirects are followed,
+ * a hop may not downgrade https to http, and the target must stay within the
+ * http(s) schemes. Bodies are bounded by `maxBytes` (checked against
+ * Content-Length first, then enforced while streaming so oversized bodies
+ * abort mid-transfer). Any failure aborts the request.
  * @param {string} url
- * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number }} [opts]
+ * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number, maxBytes?: number }} [opts]
  * @returns {Promise<Buffer>}
  */
 export async function fetchBytes(url, opts = {}) {
@@ -29,22 +45,102 @@ export async function fetchBytes(url, opts = {}) {
     throw new Error("fetch is not available in this runtime");
   }
   const timeoutMs = opts.timeoutMs ?? 15000;
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetchFn(url, {
-      redirect: "follow",
-      signal: ac.signal,
-      headers: { Accept: "*/*" },
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} fetching ${url}`);
+    let current = new URL(String(url));
+    for (let hop = 0; ; hop++) {
+      if (hop > MAX_REDIRECT_HOPS) {
+        throw new Error(`too many redirects fetching ${url}`);
+      }
+      const res = await fetchFn(current.href, {
+        redirect: "manual",
+        signal: ac.signal,
+        headers: { Accept: "*/*" },
+      });
+      if (REDIRECT_STATUSES.has(res.status)) {
+        // Drain the redirect body so the connection can be reused/aborted cleanly.
+        if (res.body && typeof res.body.cancel === "function") {
+          await res.body.cancel().catch(() => {});
+        }
+        const location = res.headers?.get?.("location");
+        if (!location) {
+          throw new Error(`HTTP ${res.status} redirect without Location fetching ${current.href}`);
+        }
+        let next;
+        try {
+          next = new URL(location, current);
+        } catch {
+          throw new Error(`invalid redirect Location "${location}" from ${current.href}`);
+        }
+        if (next.protocol !== "http:" && next.protocol !== "https:") {
+          throw new Error(
+            `refusing redirect from ${current.href} to unsupported scheme ${next.protocol}`,
+          );
+        }
+        // Compared against the current hop, not the start URL, so an earlier
+        // upgrade to https cannot be walked back down to http later in the chain.
+        if (current.protocol === "https:" && next.protocol !== "https:") {
+          throw new Error(
+            `refusing redirect downgrade from https to ${next.protocol} for ${current.href}`,
+          );
+        }
+        current = next;
+        continue;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching ${url}`);
+      }
+      const declared = Number(res.headers?.get?.("content-length"));
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new Error(
+          `response from ${url} exceeds byte cap (${declared} > ${maxBytes} bytes)`,
+        );
+      }
+      return await readBoundedBody(res, maxBytes, url);
     }
-    const ab = await res.arrayBuffer();
-    return Buffer.from(ab);
+  } catch (err) {
+    // The one place refusals are released: discards any unread body.
+    ac.abort();
+    throw err;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Read a response body incrementally, throwing once it exceeds `maxBytes`.
+ * Responses always carry a stream body here; a bodyless success (e.g. 204)
+ * yields an empty buffer.
+ */
+async function readBoundedBody(res, maxBytes, url) {
+  if (!res.body) {
+    return Buffer.alloc(0);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error(
+          `response from ${url} exceeds byte cap (> ${maxBytes} bytes)`,
+        );
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* stream already released */
+    }
+  }
+  return Buffer.concat(chunks);
 }
 
 /**

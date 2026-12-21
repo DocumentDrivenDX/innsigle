@@ -40,6 +40,12 @@ bunx innsigle verify --attestation att.json --content page.html --keys keys.json
 
 Expect: `VALID`. Live: [Sample](../../sample/).
 
+When the CLI fetches a live URL (`innsigle verify <url>`), each document is
+capped at **16 MiB**, and redirects are followed manually for up to **5 hops**
+on any host. A redirect that loops past the hop limit, downgrades https to
+http, or leaves the http(s) schemes is refused rather than followed. These
+bounds apply to the CLI, not to the browser verifier.
+
 ## Hierarchy on a verify view
 
 1. **Primary:** Signature valid or invalid; issuer when valid. Or “unsigned declaration.”
