@@ -44,7 +44,7 @@
 - **Derivation input paths stay inside the source root:** `inputs[].path`
   follows the same rule as `subjects[].path`, `verify --derived --source-root`
   resolves symlinks before reading a source, and `derive` refuses a `--from`
-  outside the project.
+  whose resolved path is outside the project.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's

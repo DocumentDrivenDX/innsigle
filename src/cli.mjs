@@ -443,7 +443,7 @@ async function cmdVerify(args) {
     process.exit(EXIT.badSchema);
   }
   if (!attestation.signatures?.length) {
-    console.error("INVALID: schema");
+    console.error("INVALID: schema: missing signatures");
     process.exit(EXIT.badSchema);
   }
   if (!keys.keys && !keys.innsigle_issuer && !keys.innsigle_keys) {

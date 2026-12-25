@@ -385,9 +385,12 @@ export function runVerifyAll(args, deps = {}) {
   let reviewFailures = 0;
   for (const e of entries) {
     let state = e.state;
-    if (state === "VALID") {
+    const problem = e.attestation && validateColophonPayload(e.attestation.payload);
+    if (problem) {
+      state = `INVALID(schema: ${problem})`;
+    } else if (state === "VALID") {
       const contentBytes = readFileSync(join(project.repoRoot, e.source));
-      const check = checkColophonAttestation({ attestation: e.attestation, keysDoc, contentBytes });
+      const check = checkAttestation({ attestation: e.attestation, keysDoc, contentBytes });
       if (!check.ok) state = `INVALID(${check.reason})`;
     }
     if (state !== "VALID") failures++;

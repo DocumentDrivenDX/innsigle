@@ -224,17 +224,21 @@ export function runDerive(args, deps = {}) {
   let missing = 0;
   for (const f of froms) {
     const abs = resolve(f);
-    const rel = pathInside(project.repoRoot, abs);
-    if (!rel) {
+    const exists = existsSync(abs);
+    const spelled = pathInside(project.repoRoot, abs);
+    const real = exists ? pathInside(realpathSync(project.repoRoot), realpathSync(abs)) : spelled;
+    if (!real) {
       err(`INVALID: source is outside the project: ${f}`);
       return 1;
     }
-    if (!existsSync(abs)) {
+    if (!exists) {
       err(`INVALID: source missing: ${f}`);
       return 1;
     }
-    const digest = sha256Hex(readFileSync(abs));
-    const att = readJson(defaultAttestationPath(project.repoRoot, abs, slugOpts(project)));
+    const rel = spelled ?? real;
+    const source = join(project.repoRoot, rel);
+    const digest = sha256Hex(readFileSync(source));
+    const att = readJson(defaultAttestationPath(project.repoRoot, source, slugOpts(project)));
     const list = Array.isArray(att?.reviews) ? att.reviews : [];
     const good = list.filter(
       (review) => checkReview({ review, keysDoc, roles, contentDigest: digest, now }).state === "REVIEWED",
@@ -243,7 +247,7 @@ export function runDerive(args, deps = {}) {
       missing++;
       log(`warn: ${rel}: no valid current human review to embed`);
     }
-    const id = idKey ? docIdOf(abs, idKey) : undefined;
+    const id = idKey ? docIdOf(source, idKey) : undefined;
     inputs.push({
       path: rel,
       ...(id ? { id } : {}),

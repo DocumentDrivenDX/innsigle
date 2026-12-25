@@ -234,7 +234,8 @@ async function discoverWellKnownAttestation(pageUrl, contentBytes, fetchImpl) {
 
 /**
  * Load content bytes, attestation JSON, and keys JSON when one or more inputs
- * are remote http(s) URLs (or `--fetch-keys` is set).
+ * are remote http(s) URLs (or `--fetch-keys` is set). Keys are not loaded
+ * (`keysDoc` is null) when the payload is not a well-formed colophon claim.
  *
  * @param {{
  *   contentArg?: string,
@@ -246,7 +247,7 @@ async function discoverWellKnownAttestation(pageUrl, contentBytes, fetchImpl) {
  * @returns {Promise<{
  *   contentBytes: Buffer,
  *   attestation: object,
- *   keysDoc: object,
+ *   keysDoc: object | null,
  *   embeddedSourceSeal?: boolean,
  * }>}
  */
@@ -286,15 +287,18 @@ export async function loadRemoteVerifyInputs(opts) {
   }
 
   let keysDoc = null;
+  if (validateColophonPayload(attestation?.payload)) {
+    return { contentBytes, attestation, keysDoc, embeddedSourceSeal };
+  }
   if (keysArg) {
     keysDoc = isHttpUrl(keysArg)
       ? await fetchJson(keysArg, { fetchImpl })
       : JSON.parse(readFileSync(keysArg, "utf8"));
   } else if (isHttpUrl(contentArg) || isHttpUrl(attArg) || fetchKeys) {
-    const keyUrl = attestation?.payload?.issuer?.key_url;
-    if (!keyUrl || !isHttpUrl(keyUrl)) {
+    const keyUrl = attestation.payload.issuer.key_url;
+    if (!isHttpUrl(keyUrl)) {
       throw new Error(
-        `cannot fetch issuer keys: payload.issuer.key_url is not an http(s) URL (${keyUrl || "missing"})`,
+        `cannot fetch issuer keys: payload.issuer.key_url is not an http(s) URL (${keyUrl})`,
       );
     }
     keysDoc = await fetchJson(keyUrl, { fetchImpl });

@@ -194,6 +194,31 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     assert.match(r.stdout, /INVALID\(schema: .*\) r\.html/);
     rmSync(repo, { recursive: true, force: true });
   });
+
+  it("verify --all gives the schema reason whatever the digest state", () => {
+    const { repo, env } = setupRepo("schemareason");
+    const path = join(repo, "m.html");
+    const attPath = join(repo, ".innsigle/public/claims/m-html.attestation.json");
+    writeFileSync(path, "<html>m</html>\n");
+    seal(repo, env, "m.html");
+    const good = readFileSync(attPath, "utf8");
+    const verifyEdited = (edit) => {
+      const att = JSON.parse(good);
+      edit(att.payload);
+      writeFileSync(attPath, JSON.stringify(att));
+      return run(["verify", "--all"], { cwd: repo, env });
+    };
+
+    let r = verifyEdited((p) => { delete p.subjects[0].digest.value; });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /^INVALID\(schema: subject digest .*\) - \(m-html/m);
+
+    writeFileSync(path, "<html>m2</html>\n");
+    r = verifyEdited((p) => { delete p.colophon; });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /^INVALID\(schema: colophon .*\) m\.html/m);
+    rmSync(repo, { recursive: true, force: true });
+  });
 });
 
 describe("claim→source inversion safety (F1)", () => {

@@ -1,5 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { COLOPHON_TYPE } from "../src/colophon-claim.mjs";
 import { sha256Hex } from "../src/crypto.mjs";
 import { checkTrustPath, fetchBytes, loadRemoteVerifyInputs } from "../src/verify-remote.mjs";
 
@@ -314,7 +319,13 @@ describe("remote verify callers use the bounded fetch", () => {
   const base = "https://issuer.example";
   const keyUrl = `${base}/keys.json`;
   const attestation = JSON.stringify({
-    payload: { issuer: { key_id: "k1", key_url: keyUrl } },
+    payload: {
+      innsigle: "1",
+      type: COLOPHON_TYPE,
+      issuer: { key_id: "k1", key_url: keyUrl },
+      subjects: [{ digest: { alg: "sha256", value: sha256Hex(Buffer.from("<p>hi</p>")) } }],
+      colophon: { composition: "mixed" },
+    },
     signatures: [{}],
   });
   const bodies = {
@@ -418,13 +429,18 @@ describe("attestation discovery", () => {
   const claimFor = (name, bytes) => ({
     payload: {
       innsigle: "1",
-      type: "https://innsigle.dev/claim/colophon/v1",
+      type: COLOPHON_TYPE,
       issuer: { name, key_url: `${base}/keys.json` },
       subjects: [{ digest: { alg: "sha256", value: sha256Hex(Buffer.from(bytes)) } }],
       colophon: { composition: "mixed" },
     },
     signatures: [{}],
   });
+  const malformed = (name, bytes) => {
+    const att = claimFor(name, bytes);
+    att.payload.issuer.key_url = "/keys.json";
+    return att;
+  };
   const embedded = `${plain}<script type="application/innsigle+json">${JSON.stringify(claimFor("embedded", "source markdown"))}</script>`;
 
   for (const [name, page, candidates, issuer, embeddedSourceSeal] of [
@@ -440,6 +456,20 @@ describe("attestation discovery", () => {
       plain,
       { [first]: claimFor("first", "other"), [second]: claimFor("second", plain) },
       "second",
+      false,
+    ],
+    [
+      "skips a malformed claim for these bytes when a later one is well formed",
+      plain,
+      { [first]: malformed("first", plain), [second]: claimFor("second", plain) },
+      "second",
+      false,
+    ],
+    [
+      "keeps the first malformed claim when none is well formed",
+      embedded,
+      { [first]: malformed("first", embedded), [second]: malformed("second", embedded) },
+      "first",
       false,
     ],
     [
@@ -469,4 +499,27 @@ describe("attestation discovery", () => {
       assert.equal(loaded.embeddedSourceSeal, embeddedSourceSeal);
     });
   }
+
+  it("CLI reports a malformed discovered claim as a schema failure", async () => {
+    const server = createServer((req, res) => {
+      if (req.url === "/page.html") res.end(plain);
+      else if (req.url.endsWith("/page.attestation.json")) res.end(JSON.stringify(malformed("first", plain)));
+      else res.writeHead(404).end();
+    }).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const cli = fileURLToPath(new URL("../src/cli.mjs", import.meta.url));
+      const child = spawn(process.execPath, [cli, "verify", `http://127.0.0.1:${server.address().port}/page.html`]);
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      const [code] = await once(child, "close");
+      assert.equal(code, 5, stderr);
+      assert.match(stderr, /^INVALID: schema: issuer\.key_url/);
+      assert.equal(stdout, "");
+    } finally {
+      server.close();
+    }
+  });
 });

@@ -474,12 +474,22 @@ describe("derivation across a build", () => {
     assert.equal(r.code, 6, r.lines.join("\n"));
     assert.match(r.lines.join("\n"), /docs\/outside\.md .*source_changed/);
 
-    const errors = [];
+    for (const from of [file, "docs/outside.md"]) {
+      const errors = [];
+      assert.equal(
+        derive(["--tree", tree, "--from", from, "--output", "a/index.html"], { log() {}, err: (s) => errors.push(s) }),
+        1,
+      );
+      assert.match(errors.join("\n"), /outside the project/);
+    }
+
+    const alias = join(outside, "repo");
+    symlinkSync(repo, alias);
     assert.equal(
-      derive(["--tree", tree, "--from", file, "--output", "a/index.html"], { log() {}, err: (s) => errors.push(s) }),
-      1,
+      derive(["--tree", tree, "--from", join(alias, "docs/a.md"), "--output", "a/index.html", "--require-review"], quiet),
+      0,
     );
-    assert.match(errors.join("\n"), /outside the project/);
+    assert.equal(JSON.parse(readFileSync(dpath, "utf8")).payload.derivation.inputs[0].path, "docs/a.md");
     rmSync(outside, { recursive: true, force: true });
   });
 
