@@ -2,17 +2,16 @@
 /**
  * Innsigle colophon component for Astro.
  *
- * Reads the matching claim from `.innsigle/public/claims/` at build time,
- * re-hashes the source file bytes, and renders a colophon ONLY when the
- * SHA-256 still matches (so edited-but-unsealed pages never display a stale seal).
+ * Renders the seal of a content source at build time, only when the claim in
+ * `.innsigle/public/claims/` verifies against the issuer keys and the current
+ * source bytes. A claim that fails is reported as a build warning. Requires the
+ * `innsigle` package.
  *
  * Props:
  *   - sourcePath: repo-relative path to the content source (e.g. "src/content/docs/guide.md")
  *   - basePath: optional site base path (defaults to import.meta.env.BASE_URL)
  */
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { loadPageSeal } from "innsigle/src/page-seal.mjs";
 
 export interface Props {
   sourcePath: string;
@@ -20,30 +19,8 @@ export interface Props {
 }
 
 const { sourcePath, basePath = import.meta.env.BASE_URL || "/" } = Astro.props;
-const root = process.cwd();
-const slug = sourcePath.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-const claimPath = join(root, ".innsigle/public/claims", `${slug}.attestation.json`);
-const srcPath = join(root, sourcePath);
-
-let att: any = null;
-let raw = "";
-let keysDoc: any = null;
-
-if (existsSync(claimPath) && existsSync(srcPath)) {
-  try {
-    raw = readFileSync(claimPath, "utf8");
-    const parsed = JSON.parse(raw);
-    const claimed = parsed?.payload?.subjects?.[0]?.digest?.value;
-    const actual = createHash("sha256").update(readFileSync(srcPath)).digest("hex");
-    if (claimed && claimed === actual) {
-      att = parsed;
-      const keysPath = join(root, ".innsigle/public/keys.json");
-      if (existsSync(keysPath)) keysDoc = JSON.parse(readFileSync(keysPath, "utf8"));
-    }
-  } catch {
-    att = null;
-  }
-}
+const seal: any = loadPageSeal(sourcePath);
+const { slug, attestation: att, keysDoc } = seal;
 
 const payload = att?.payload;
 const colo = payload?.colophon || {};
@@ -56,10 +33,10 @@ const roleLabel = role === "build" ? "build key" : role === "human" ? "human key
 const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 const attHref = `${prefix}.well-known/innsigle/claims/${slug}.attestation.json`;
 const keysHref = `${prefix}.well-known/innsigle/keys.json`;
-const jsonSafe = raw.replace(/</g, "\\u003c");
+const jsonSafe = JSON.stringify(att ?? null).replace(/</g, "\\u003c");
 ---
 
-{att && (
+{seal.ok && (
   <div class="innsigle-colophon" data-innsigle-slug={slug} data-innsigle-role={role} data-innsigle-composition={colo.composition}>
     <script type="application/innsigle+json" set:html={jsonSafe} />
     <details class="innsigle-seal">

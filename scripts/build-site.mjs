@@ -23,12 +23,8 @@ import { spawnSync } from "node:child_process";
 import { mdToHtml, splitFrontmatter } from "./md.mjs";
 import { BRAND } from "./brand-lines.mjs";
 import { renderProfileHtml, validateProfile } from "../src/profile.mjs";
-import { sha256Hex } from "../src/crypto.mjs";
-import {
-  attestationSlug,
-  loadProject,
-  slugOpts,
-} from "../src/config.mjs";
+import { loadProject } from "../src/config.mjs";
+import { loadPageSeal } from "../src/page-seal.mjs";
 import { renderColophonHtml } from "../src/site-pages.mjs";
 import { runPublish } from "../src/seal.mjs";
 
@@ -250,37 +246,14 @@ function writePage(urlPath, html) {
   writeFileSync(file, html);
 }
 
-function colophonForSource(file, rawBytes) {
-  const project = loadProject(ROOT);
-  if (!project?.claimsDir) return "";
-  const slug = attestationSlug(project.repoRoot, file, slugOpts(project));
-  const attPath = join(project.claimsDir, `${slug}.attestation.json`);
-  if (!existsSync(attPath)) return "";
-  let attestation;
-  try {
-    attestation = JSON.parse(readFileSync(attPath, "utf8"));
-  } catch {
-    return "";
-  }
-  const claimed = attestation?.payload?.subjects?.[0]?.digest?.value;
-  const digest = sha256Hex(rawBytes);
-  if (!claimed || claimed !== digest) {
-    console.error(`innsigle: ${relative(ROOT, file)} no longer matches its seal; no colophon rendered`);
-    return "";
-  }
-  let keysDoc = null;
-  try {
-    keysDoc = JSON.parse(readFileSync(project.keysPath, "utf8"));
-  } catch {
-    keysDoc = null;
-  }
+function colophonForSource(file) {
+  const seal = loadPageSeal(file, { project: loadProject(ROOT) });
+  if (!seal.ok) return "";
   return renderColophonHtml({
-    attestation,
-    slug,
+    ...seal,
     assetBase: `${BASE}/assets/marks`,
-    attHref: `${BASE}/.well-known/innsigle/claims/${slug}.attestation.json`,
+    attHref: `${BASE}/.well-known/innsigle/claims/${seal.slug}.attestation.json`,
     keysHref: `${BASE}/.well-known/innsigle/keys.json`,
-    keysDoc,
     sourceRel: relative(ROOT, file),
   });
 }
@@ -327,7 +300,7 @@ function renderMdFile(file, contentRoot, kind) {
     pageUrl,
     bodyHtml,
     crumbs,
-    colophonHtml: colophonForSource(file, rawBytes),
+    colophonHtml: colophonForSource(file),
   });
   writePage(pageUrl, html);
   return pageUrl;

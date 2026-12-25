@@ -8,6 +8,12 @@
 import { realpathSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
+const REVIEW_LABEL = {
+  REVIEWED: "reviewed",
+  "REVIEW-STALE": "stale review",
+  "REVIEW-EXPIRED": "expired review",
+};
+
 const COMPOSITION_MARK = {
   "human-authored": "innsigle-human.svg",
   mixed: "innsigle-mixed.svg",
@@ -157,11 +163,14 @@ function shortDigest(value) {
 }
 
 /**
- * Helix-shaped colophon HTML. Caller supplies already-verified attestation.
- * @param {{ attestation: object, slug: string, assetBase: string, attHref: string, keysHref: string }} p
+ * Helix-shaped colophon HTML. Caller supplies an already-verified attestation
+ * and its checked reviews, as returned by loadPageSeal (src/page-seal.mjs).
+ * @param {{ attestation: object, reviews?: object[], slug: string, assetBase: string, attHref: string,
+ *   keysHref: string, keysDoc?: object, sourceRel?: string }} p
  */
 export function renderColophonHtml({
   attestation,
+  reviews = [],
   slug,
   assetBase,
   attHref,
@@ -209,19 +218,12 @@ export function renderColophonHtml({
     hi && typeof hi.percent === "number"
       ? `<dt>Human input</dt><dd>${escapeHtml(String(hi.percent))}% (method ${escapeHtml(hi.method || "hi1")}, declared from the maker's session journal)</dd>`
       : "";
-  const reviews = Array.isArray(attestation?.reviews) ? attestation.reviews : [];
   const reviewLines = reviews
-    .map((r) => {
-      const rpl = r?.payload;
-      if (!rpl?.review) return "";
-      const who = rpl.review.reviewer?.name || rpl.review.reviewer?.key_id || "reviewer";
-      const scope = Array.isArray(rpl.review.scope)
-        ? rpl.review.scope.join(", ")
-        : rpl.review.scope || "full";
-      const stale = rpl.subjects?.[0]?.digest?.value !== digest;
-      return `<dt>Human review</dt><dd>${stale ? "stale review" : "reviewed"} by ${escapeHtml(who)} (${escapeHtml(scope)}, ${escapeHtml(rpl.issued_at || "")})</dd>`;
+    .map(({ state, review, issued_at: issuedAt }) => {
+      const who = review.reviewer.name || review.reviewer.key_id;
+      const scope = Array.isArray(review.scope) ? review.scope.join(", ") : review.scope || "full";
+      return `<dt>Human review</dt><dd>${REVIEW_LABEL[state]} by ${escapeHtml(who)} (${escapeHtml(scope)}, ${escapeHtml(issuedAt)})</dd>`;
     })
-    .filter(Boolean)
     .join("\n        ");
   const ev = colo.evidence;
   const evidenceLine =

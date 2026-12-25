@@ -20,7 +20,7 @@ const SKIP_DIRS = new Set([".git", "node_modules", ".innsigle"]);
  */
 export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   const payload = attestation?.payload;
-  if (!payload?.innsigle || !attestation?.signatures?.length) {
+  if (!payload?.innsigle || !attestation?.signatures?.[0]) {
     return { ok: false, reason: "schema" };
   }
   const sigBlock = attestation.signatures[0];

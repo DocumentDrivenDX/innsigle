@@ -50,6 +50,10 @@
 - **The browser verifier checks each review:** a reviewer is named, with the
   state reviewed, stale or expired, only when the review's own signature, key
   and human role verify. Other entries are shown as a count.
+- **Rendered seals are verified first:** the microsite build and the Eleventy and
+  Astro integrations show a colophon only when signature, key status and source
+  bytes verify (`loadPageSeal` in `src/page-seal.mjs`), and list only reviews
+  that verify. The Astro component now needs the `innsigle` package installed.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's

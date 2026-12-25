@@ -671,16 +671,12 @@ describe("colophon rendering, brand compliance, and social PNG marks", () => {
           },
         },
         signatures: [{ signed_at: "2026-10-01T00:00:00Z" }],
-        reviews: [
-          {
-            payload: {
-              issued_at: "2026-10-02T00:00:00Z",
-              subjects: [{ digest: { alg: "sha256", value: "a".repeat(64) } }],
-              review: { reviewer: { name: "Ada", key_id: "ed25519:0123456789abcdef0123456789abcdef" }, scope: "full" },
-            },
-          },
-        ],
       },
+      reviews: [
+        { state: "REVIEWED", issued_at: "2026-10-02T00:00:00Z", review: { reviewer: { name: "Ada" }, scope: "full" } },
+        { state: "REVIEW-STALE", issued_at: "2026-10-01T00:00:00Z", review: { reviewer: { name: "Bo" } } },
+        { state: "REVIEW-EXPIRED", issued_at: "2026-10-01T00:00:00Z", review: { reviewer: { name: "Cy" } } },
+      ],
       slug: "doc-md",
       assetBase: "/assets/marks",
       attHref: "/.well-known/innsigle/claims/doc-md.attestation.json",
@@ -688,7 +684,9 @@ describe("colophon rendering, brand compliance, and social PNG marks", () => {
     });
     assert.match(html, /Claude \(draft\)/);
     assert.match(html, /48% human input/);
-    assert.match(html, /reviewed by Ada/);
+    assert.match(html, />reviewed by Ada/);
+    assert.match(html, />stale review by Bo/);
+    assert.match(html, />expired review by Cy/);
     assert.match(html, /stemma\/1 — 12 units/);
   });
 
