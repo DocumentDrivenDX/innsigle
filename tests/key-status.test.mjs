@@ -153,7 +153,7 @@ describe("colophon claim schema: library, CLI and browser verifier agree", () =>
   }
 });
 
-describe("key status: library and browser verifier agree", () => {
+describe("signature alg and key status: library and browser verifier agree", () => {
   let dir;
   let verifyInBrowser;
 
@@ -162,6 +162,14 @@ describe("key status: library and browser verifier agree", () => {
     verifyInBrowser = await loadWidget(dir);
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("signature alg: empty means ed25519, another value is refused", async () => {
+    for (const [alg, ok] of [[undefined, true], [null, true], ["", true], ["rsa", false]]) {
+      const f = fixture({}, BEFORE);
+      f.attestation.signatures[0].alg = alg;
+      for (const res of [checkAttestation(f), await verifyInBrowser(f)]) assert.equal(res.ok, ok, res.reason);
+    }
+  });
 
   for (const [name, lifecycle, issuedAt, reason] of CASES) {
     it(`library: ${name}`, () => {

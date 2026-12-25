@@ -64,7 +64,7 @@ const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
  * content digest (when `contentHash` is given), fingerprint and signature.
  */
 async function checkSigned({ payload, sigBlock, keysDoc, contentHash }) {
-  if (sigBlock.alg !== undefined && sigBlock.alg !== "ed25519") {
+  if (sigBlock.alg && sigBlock.alg !== "ed25519") {
     return { ok: false, reason: `unsupported_alg: ${sigBlock.alg}` };
   }
   if (payload.issuer?.key_id && sigBlock.key_id !== payload.issuer.key_id) {
@@ -178,7 +178,7 @@ async function checkReviewInBrowser(review, keysDoc, contentHash) {
   try {
     const { payload, signatures } = review;
     const sigBlock = signatures[0];
-    if (!isReviewPayload(payload)) return null;
+    if (!isReviewPayload(payload) || ![undefined, "ed25519"].includes(sigBlock.alg)) return null;
     const { reviewer, expires_at: expiresAt } = payload.review;
     const res = await checkSigned({ payload, sigBlock, keysDoc });
     if (!res.ok || !isHumanKey(res.key, keysDoc.keys)) return null;

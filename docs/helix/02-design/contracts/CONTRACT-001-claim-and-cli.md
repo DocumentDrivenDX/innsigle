@@ -293,11 +293,13 @@ fail (exit 5) on a missing, malformed or duplicate id.
 `seal` and `seal --all` MUST also fail (exit 5), before writing anything, when
 the default claim name of a document is shared with another file that matches
 `content_globs` (any file when none are configured) or whose current bytes the
-stored claim covers, or when the stored claim may belong to a document that has
-the name as its legacy name. `seal --out` is exempt from this rule, not from id
-uniqueness. `seal --stale` MUST report the clash, leave that claim unchanged,
-continue, and exit non-zero. It MUST do the same for an `AMBIGUOUS` claim: one
-whose name, signed uri and digest do not identify a single document.
+stored claim covers, or when the stored claim may belong to another document.
+`seal --out` is exempt from this rule, not from id uniqueness. `seal --stale`
+MUST report the clash, leave that claim unchanged, continue, and exit non-zero.
+It MUST do the same for a stale document with more than one claim file. An
+`AMBIGUOUS` claim is one whose name, signed uri and digest do not identify a
+single document: `seal --stale` and `seal --all` MUST name its candidates, leave
+it unchanged, and exit non-zero.
 
 ### Issuer document (at `key_url`)
 

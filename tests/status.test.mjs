@@ -298,4 +298,23 @@ describe("claim→source inversion safety (F1)", () => {
     );
     rmSync(repo, { recursive: true, force: true });
   });
+
+  it("several candidates with the claimed bytes → AMBIGUOUS; --stale and --all fail and keep the claim", () => {
+    const { repo, env, attPath } = setupCollision("f1twins");
+    writeFileSync(join(repo, "assets/post.txt"), "# the real post\n");
+    const configPath = join(repo, ".innsigle/config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    writeFileSync(configPath, JSON.stringify({ ...config, content_globs: ["blog/*.md"] }));
+    const before = readFileSync(attPath, "utf8");
+
+    let r = run(["status"], { cwd: repo, env });
+    assert.match(r.stdout, /^AMBIGUOUS - \(post\.attestation\.json\)$/m);
+    for (const mode of ["--stale", "--all"]) {
+      r = run(["seal", mode], { cwd: repo, env });
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, /INVALID: AMBIGUOUS claim post\.attestation\.json .*assets\/post\.txt, blog\/post\.md/);
+      assert.equal(readFileSync(attPath, "utf8"), before);
+    }
+    rmSync(repo, { recursive: true, force: true });
+  });
 });

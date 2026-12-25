@@ -238,7 +238,7 @@ describe("one claim file per document", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("a file outside content_globs with the same claim name does not block an explicit reseal", () => {
+  it("a claim two documents may own is left unchanged by every seal command", () => {
     const { repo, env } = setupRepo("clash-outside");
     const configPath = join(repo, ".innsigle/config.json");
     const config = JSON.parse(readFileSync(configPath, "utf8"));
@@ -251,35 +251,61 @@ describe("one claim file per document", () => {
     assert.equal(r.status, 0, r.stderr);
     const before = readFileSync(attPath, "utf8");
     writeFileSync(join(repo, "docs/README.md"), "# docs, edited\n");
-    r = run(["seal", "--stale"], { cwd: repo, env });
-    assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /INVALID: AMBIGUOUS claim README-md\.attestation\.json .*README\.md, docs\/README\.md/);
-    assert.equal(readFileSync(attPath, "utf8"), before);
-    r = run(["seal", "docs/README.md"], { cwd: repo, env });
+    for (const [args, status] of [[["--stale"], 2], [["--all"], 5], [["docs/README.md"], 5]]) {
+      r = run(["seal", ...args], { cwd: repo, env });
+      assert.equal(r.status, status, r.stderr);
+      assert.match(r.stderr, /INVALID: .*README-md.* README\.md/);
+      assert.equal(readFileSync(attPath, "utf8"), before);
+    }
+    renameSync(join(repo, "README.md"), join(repo, "ABOUT.md"));
+    r = run(["seal", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr);
     assert.notEqual(readFileSync(attPath, "utf8"), before);
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("--stale keeps the reviews of a legacy-named claim and of the claim it moves onto", () => {
+  it("--stale moves a legacy-named claim with its reviews", () => {
     const { repo, env, attPath, before } = setupReviewed("legacy-reviews");
     const legacy = join(dirname(attPath), "b.attestation.json");
-    const att = JSON.parse(before);
-    const other = { ...att.reviews[0], note: "other" };
-    for (const [canonical, expected] of [
-      [null, att.reviews],
-      [[...att.reviews, other], [...att.reviews, other]],
-      [[other, other], [other, ...att.reviews]],
-    ]) {
-      writeFileSync(legacy, before);
-      if (canonical) writeFileSync(attPath, JSON.stringify({ ...att, reviews: canonical }));
-      else rmSync(attPath);
-      writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    renameSync(attPath, legacy);
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    const r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(legacy), false);
+    assert.deepEqual(JSON.parse(readFileSync(attPath, "utf8")).reviews, JSON.parse(before).reviews);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("--stale leaves a legacy-named claim and the claim already at its current name unchanged", () => {
+    const { repo, env, attPath, before } = setupReviewed("legacy-twin");
+    const legacy = join(dirname(attPath), "b.attestation.json");
+    const configPath = join(repo, ".innsigle/config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    writeFileSync(configPath, JSON.stringify({ ...config, content_globs: ["docs/a/*.md"] }));
+    writeFileSync(legacy, before);
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    const expectUnchanged = (message) => {
+      const held = readFileSync(attPath, "utf8");
       const r = run(["seal", "--stale"], { cwd: repo, env });
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(existsSync(legacy), false);
-      assert.deepEqual(JSON.parse(readFileSync(attPath, "utf8")).reviews, expected);
-    }
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, message);
+      assert.doesNotMatch(r.stderr, /ok: resealed/);
+      assert.equal(readFileSync(legacy, "utf8"), before);
+      assert.equal(readFileSync(attPath, "utf8"), held);
+    };
+    const both = /INVALID: docs\/a\/b\.md: b\.attestation\.json and docs-a-b-md\.attestation\.json/;
+    expectUnchanged(both);
+
+    const r = run(["seal", "docs/a/b.md", "--kind", "human-authored"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    expectUnchanged(both);
+
+    // Without its uri the claim may also belong to docs/a-b.md.
+    const att = JSON.parse(before);
+    delete att.payload.subjects[0].uri;
+    writeFileSync(attPath, JSON.stringify(att));
+    writeFileSync(join(repo, "docs/a-b.md"), "# flat\n");
+    expectUnchanged(/INVALID: AMBIGUOUS claim docs-a-b-md\.attestation\.json .*docs\/a-b\.md, docs\/a\/b\.md/);
     rmSync(repo, { recursive: true, force: true });
   });
 

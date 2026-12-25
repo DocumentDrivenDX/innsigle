@@ -160,21 +160,20 @@ export function inContentGlobs(project, rel) {
 
 /**
  * The files a claim named `name` may belong to. Its signed uri and its digest
- * narrow the files that map to the name; when they point at different files,
- * or leave several, the claim is AMBIGUOUS.
+ * narrow the files that map to the name; unless one file remains, the claim is
+ * AMBIGUOUS.
  */
 function resolveSource(project, { uri, digest }, named, bySlugName) {
   const abs = (rel) => join(project.repoRoot, rel);
   const byUri = uri ? named.filter((rel) => guessContentUri(project.config, project.repoRoot, abs(rel)) === uri) : [];
   const byDigest = named.filter((rel) => fileDigest(abs(rel)) === digest.value);
   const valid = byUri.length ? byDigest.filter((rel) => byUri.includes(rel)) : byDigest;
-  const pick = (rels) => rels.find((rel) => inContentGlobs(project, rel)) ?? rels[0];
-  if (valid.length) return { state: "VALID", source: pick(valid), digestMatches: byDigest };
-  const candidates = byUri.length && !byDigest.length ? byUri : named;
+  const candidates = valid.length ? valid : byUri.length && !byDigest.length ? byUri : named;
   const oneFile = new Set(candidates.map((rel) => realpathSync(abs(rel)))).size === 1;
   // A legacy basename alone does not identify a document.
-  if (oneFile && (byUri.length || bySlugName.includes(candidates[0]))) {
-    return { state: "STALE", source: pick(candidates), digestMatches: byDigest };
+  if (oneFile && (valid.length || byUri.length || bySlugName.includes(candidates[0]))) {
+    const source = candidates.find((rel) => inContentGlobs(project, rel)) ?? candidates[0];
+    return { state: valid.length ? "VALID" : "STALE", source, digestMatches: byDigest };
   }
   return { state: "AMBIGUOUS", source: null, candidates, digestMatches: byDigest };
 }

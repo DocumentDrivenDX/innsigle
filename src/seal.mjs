@@ -229,15 +229,14 @@ function othersOf(project, abs, rels) {
 
 /**
  * Problem string when another document has the same claim name: one that is
- * project content, or one the claim already stored there covers, belongs to,
- * or may belong to under its legacy name.
+ * project content, or one the claim already stored there covers, belongs to
+ * or may belong to.
  */
 function slugClash(project, abs, rel, { bySlug, entries }) {
   const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
   const held = entries.find((e) => e.claimPath === join(project.claimsDir, `${slug}.attestation.json`));
-  const sameName = bySlug.get(slug) || [];
-  const content = sameName.filter((r) => inContentGlobs(project, r));
-  const owners = held?.source ? [held.source] : (held?.candidates || []).filter((r) => !sameName.includes(r));
+  const content = (bySlug.get(slug) || []).filter((r) => inContentGlobs(project, r));
+  const owners = held?.source ? [held.source] : held?.candidates || [];
   const clash = othersOf(project, abs, [...new Set([...content, ...(held?.digestMatches || []), ...owners])]);
   if (!clash.length) return null;
   const keyPath = project.config?.attestation_key?.frontmatter;
@@ -312,6 +311,20 @@ function writeVerified({ outPath, attestation, project, contentBytes }) {
 }
 
 /**
+ * Report every AMBIGUOUS claim. It is not certain which document one belongs
+ * to: resealing could assert the wrong file's provenance or delete the correct
+ * claim (F1).
+ * @returns {number} how many there are
+ */
+function reportAmbiguous(entries, err) {
+  const ambiguous = entries.filter((e) => e.state === "AMBIGUOUS");
+  for (const e of ambiguous) {
+    err(`INVALID: AMBIGUOUS claim ${e.fname} left unchanged: it may belong to ${e.candidates.join(", ")}`);
+  }
+  return ambiguous.length;
+}
+
+/**
  * innsigle seal --stale — re-seal every STALE claim, reusing each claim's
  * existing colophon and uri; reads the private key once (PLAN-001 A5).
  * @returns {number} exit code
@@ -331,18 +344,11 @@ function runSealStale(args, deps) {
 
   const status = collectStatus(project);
   const { entries, bySlug } = status;
-  let failures = 0;
-  // It is not certain which document an AMBIGUOUS claim belongs to: resealing
-  // could assert the wrong file's provenance or delete the correct claim (F1).
+  let failures = reportAmbiguous(entries, err);
   // A shared claim name is reported whatever the state of the claim; STALE
   // claims are checked below, just before each one is written.
   for (const e of entries) {
-    if (e.state === "STALE") continue;
-    if (e.state === "AMBIGUOUS") {
-      err(`INVALID: AMBIGUOUS claim ${e.fname} left unchanged: it may belong to ${e.candidates.join(", ")}`);
-      failures++;
-      continue;
-    }
+    if (e.state === "STALE" || e.state === "AMBIGUOUS") continue;
     const clash = (e.source ? [e.source] : bySlug.get(e.name) || [])
       .map((r) => slugClash(project, join(project.repoRoot, r), r, status))
       .find(Boolean);
@@ -360,10 +366,10 @@ function runSealStale(args, deps) {
   for (const e of stale) {
     const srcAbs = join(project.repoRoot, e.source);
     const outPath = defaultAttestationPath(project.repoRoot, srcAbs, slugOpts(project));
-    const unreadable = entries.find((x) => x.claimPath === outPath && x.state === "INVALID");
+    const other = entries.find((x) => x !== e && (x.claimPath === outPath || x.source === e.source));
     const clash =
       slugClash(project, srcAbs, e.source, status) ||
-      (unreadable && `${e.source}: cannot read the claim already at ${unreadable.fname}`);
+      (other && `${e.source}: ${e.fname} and ${other.fname} may both be its claim; both left unchanged, remove one`);
     if (clash) {
       err(`INVALID: ${clash}`);
       failures++;
@@ -498,7 +504,7 @@ function runSealAll(args, deps) {
   const keysDocForCheck = existsSync(project.keysPath) ? loadKeysDoc(project) : null;
   let sealed = 0;
   let skipped = 0;
-  let failed = 0;
+  let failed = reportAmbiguous(status.entries, err);
   let omitted = 0;
 
   for (const rel of files) {

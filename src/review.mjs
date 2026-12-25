@@ -18,7 +18,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { jcs } from "./canonical.mjs";
 import { b64url, b64urlDecode, checkKeyStatus, keyEntryIsBound, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
 import {
@@ -288,10 +287,11 @@ export function writeJsonAtomic(path, obj) {
  */
 export function carryOver(prev, next) {
   if (!prev || typeof prev !== "object") return next;
-  const reviews = [...(Array.isArray(prev.reviews) ? prev.reviews : []), ...(next.reviews || [])].filter(
-    (r, i, all) => all.findIndex((k) => isDeepStrictEqual(k, r)) === i,
-  );
-  return reviews.length ? { ...next, reviews } : next;
+  const out = { ...next };
+  if (Array.isArray(prev.reviews) && prev.reviews.length) {
+    out.reviews = prev.reviews;
+  }
+  return out;
 }
 
 /** Merge a new review into an existing list: supersede same-reviewer entries. */
