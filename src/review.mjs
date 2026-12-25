@@ -288,9 +288,9 @@ export function writeJsonAtomic(path, obj) {
  */
 export function carryOver(prev, next) {
   if (!prev || typeof prev !== "object") return next;
-  const kept = Array.isArray(prev.reviews) ? prev.reviews : [];
-  const added = (next.reviews || []).filter((r) => !kept.some((k) => isDeepStrictEqual(k, r)));
-  const reviews = [...kept, ...added];
+  const reviews = [...(Array.isArray(prev.reviews) ? prev.reviews : []), ...(next.reviews || [])].filter(
+    (r, i, all) => all.findIndex((k) => isDeepStrictEqual(k, r)) === i,
+  );
   return reviews.length ? { ...next, reviews } : next;
 }
 

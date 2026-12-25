@@ -112,6 +112,13 @@ describe("loadPageSeal", () => {
     }
   });
 
+  it("refuses a source that cannot be read", () => {
+    writeClaim(claim());
+    rmSync(source);
+    mkdirSync(source);
+    assertRefused("unreadable_source");
+  });
+
   it("refuses edited source bytes and an unreadable claim", () => {
     writeClaim(claim());
     writeFileSync(source, "# edited\n");

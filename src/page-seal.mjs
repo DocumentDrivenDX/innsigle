@@ -34,17 +34,22 @@ function readJson(path) {
  */
 export function loadPageSeal(sourcePath, { project = loadProject(), now = Date.now(), warn = console.error } = {}) {
   if (!project || !sourcePath || !existsSync(sourcePath)) return { ok: false };
+  const refuse = (reason) => {
+    warn(`innsigle: ${sourcePath}: ${reason}; no colophon rendered`);
+    return { ok: false, reason };
+  };
+  let contentBytes;
+  try {
+    contentBytes = readFileSync(sourcePath);
+  } catch {
+    return refuse("unreadable_source");
+  }
   const slug = attestationSlug(project.repoRoot, resolve(sourcePath), slugOpts(project));
   const attPath = join(project.claimsDir, `${slug}.attestation.json`);
   if (!existsSync(attPath)) return { ok: false };
 
   const attestation = readJson(attPath);
   const keysDoc = readJson(project.keysPath);
-  const contentBytes = readFileSync(sourcePath);
-  const refuse = (reason) => {
-    warn(`innsigle: ${sourcePath}: ${reason}; no colophon rendered`);
-    return { ok: false, reason };
-  };
   if (!isObjectList(keysDoc?.keys) || !isObjectList(keysDoc.endorsements ?? [])) return refuse("unreadable_keys");
   let check;
   try {

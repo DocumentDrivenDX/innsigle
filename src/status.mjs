@@ -161,6 +161,15 @@ function sourceFromUri(repoRoot, uri, claimName, slugOf) {
   return null;
 }
 
+/** SHA-256 hex of a file's bytes, or null when it cannot be read. */
+export function fileDigest(path) {
+  try {
+    return sha256Hex(readFileSync(path));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Repo files grouped by the claim name (attestation slug) each one seals to.
  * @param {ReturnType<typeof loadProject>} project
@@ -243,16 +252,9 @@ export function collectStatus(project) {
       entries.push({ name, fname, claimPath, attestation, state: "ORPHAN", source: null });
       continue;
     }
-    const digestOf = (rel) => {
-      try {
-        return sha256Hex(readFileSync(join(repoRoot, rel)));
-      } catch {
-        return null;
-      }
-    };
     // A claim resolves to a file only when the digest confirms it, or when
     // the mapping is unambiguous. Never guess among colliding candidates.
-    const digestMatches = candidates.filter((rel) => digestOf(rel) === claimDigest);
+    const digestMatches = candidates.filter((rel) => fileDigest(join(repoRoot, rel)) === claimDigest);
     if (digestMatches.length) {
       entries.push({
         name, fname, claimPath, attestation, state: "VALID", source: digestMatches[0],

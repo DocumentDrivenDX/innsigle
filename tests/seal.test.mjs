@@ -222,6 +222,37 @@ describe("one claim file per document", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("--stale checks ambiguous sources outside content_globs against sealed documents only", () => {
+    const { repo, env, attPath, before } = setupReviewed("clash-outside");
+    const configPath = join(repo, ".innsigle/config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    writeFileSync(configPath, JSON.stringify({ ...config, content_root: "docs", content_globs: ["docs/*.md"] }));
+    const att = JSON.parse(before);
+    delete att.payload.subjects[0].uri;
+    rmSync(attPath);
+    const claims = dirname(attPath);
+
+    writeFileSync(join(repo, "README.md"), "# root\n");
+    writeFileSync(join(repo, "docs/README.md"), "# docs\n");
+    writeFileSync(join(claims, "README-md.attestation.json"), JSON.stringify(att));
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    let r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /warn: skipping AMBIGUOUS claim README-md\.attestation\.json/);
+
+    mkdirSync(join(repo, "a"));
+    writeFileSync(join(repo, "a/b.md"), "# sibling\n");
+    r = run(["seal", "a/b.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    const legacy = join(claims, "b.attestation.json");
+    writeFileSync(legacy, JSON.stringify(att));
+    r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /INVALID: docs\/a\/b\.md: claim name a-b-md is also used by a\/b\.md/);
+    assert.equal(readFileSync(legacy, "utf8"), JSON.stringify(att));
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it("--stale keeps the reviews of a legacy-named claim and of the claim it moves onto", () => {
     const { repo, env, attPath, before } = setupReviewed("legacy-reviews");
     const legacy = join(dirname(attPath), "b.attestation.json");
@@ -230,7 +261,7 @@ describe("one claim file per document", () => {
     for (const [canonical, expected] of [
       [null, att.reviews],
       [[...att.reviews, other], [...att.reviews, other]],
-      [[other], [other, ...att.reviews]],
+      [[other, other], [other, ...att.reviews]],
     ]) {
       writeFileSync(legacy, before);
       if (canonical) writeFileSync(attPath, JSON.stringify({ ...att, reviews: canonical }));

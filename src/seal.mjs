@@ -26,7 +26,7 @@ import {
   validateConfig,
 } from "./config.mjs";
 import { proposeColo, syncProvenance, validateHumanInput } from "./provenance/index.mjs";
-import { checkAttestation, collectStatus, filesMatchingGlobs, globToRegExp, groupBySlug } from "./status.mjs";
+import { checkAttestation, collectStatus, fileDigest, filesMatchingGlobs, globToRegExp, groupBySlug } from "./status.mjs";
 import { carryOver, confirmTTY } from "./review.mjs";
 import { attachEvidence, evidenceLines } from "./evidence.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
@@ -234,15 +234,18 @@ function inContentGlobs(project, rel) {
 /**
  * Problem string when another document seals to the same claim name: one that
  * is project content, or whose current bytes the claim already there covers.
+ * With `candidate`, `rel` is only a possible source of a claim: outside
+ * content_globs it clashes only with a document sealed under the name.
  */
-function slugClash(project, abs, rel, bySlug) {
+function slugClash(project, abs, rel, bySlug, candidate = false) {
   const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
   const others = othersNamed(project, abs, slug, bySlug);
   if (!others.length) return null;
   const stored = previousPayload(join(project.claimsDir, `${slug}.attestation.json`));
   const sealed = stored?.subjects?.[0]?.digest?.value;
+  const contentCounts = !candidate || inContentGlobs(project, rel);
   const clash = others.filter(
-    (r) => inContentGlobs(project, r) || (sealed && sha256Hex(readFileSync(join(project.repoRoot, r))) === sealed),
+    (r) => (contentCounts && inContentGlobs(project, r)) || fileDigest(join(project.repoRoot, r)) === sealed,
   );
   if (!clash.length) return null;
   return `${rel}: claim name ${slug} is also used by ${clash.join(", ")}; ${nameFix(project)}`;
@@ -354,10 +357,10 @@ function runSealStale(args, deps) {
           " and none matches the claim digest — not resealing, not deleting",
       );
     }
-    const sources = e.source
-      ? [e.source]
-      : (e.candidates || bySlug.get(e.name) || []).filter((r) => inContentGlobs(project, r));
-    const clash = sources.map((r) => slugClash(project, join(project.repoRoot, r), r, bySlug)).find(Boolean);
+    const sources = e.source ? [e.source] : e.candidates || bySlug.get(e.name) || [];
+    const clash = sources
+      .map((r) => slugClash(project, join(project.repoRoot, r), r, bySlug, !e.source))
+      .find(Boolean);
     if (clash) {
       err(`INVALID: ${clash}`);
       failures++;
