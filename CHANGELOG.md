@@ -43,6 +43,10 @@
   under the URL it was endorsed with. Direct pins still match by key_id.
 - **`keys add` and `keys template` check `--key-id`:** an id that is not the
   fingerprint of `--public-key` is refused with exit 4 and nothing is written.
+- **One claim file per document:** `seal` and `seal --all` exit 5 before signing
+  when two documents map to the same claim file name, and `seal --stale` reports
+  the clash and leaves that claim as it is. Rename one of them or configure
+  `attestation_key.frontmatter`. Claim file names do not change.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's

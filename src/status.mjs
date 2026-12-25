@@ -162,6 +162,22 @@ function sourceFromUri(repoRoot, uri, claimName, slugOf) {
 }
 
 /**
+ * Repo files grouped by the claim name (attestation slug) each one seals to.
+ * @param {ReturnType<typeof loadProject>} project
+ * @param {string[]} [files] posix-relative paths
+ * @returns {Map<string, string[]>}
+ */
+export function groupBySlug(project, files = listRepoFiles(project.repoRoot)) {
+  const bySlug = new Map();
+  for (const rel of files) {
+    const slug = attestationSlug(project.repoRoot, join(project.repoRoot, rel), slugOpts(project));
+    if (!bySlug.has(slug)) bySlug.set(slug, []);
+    bySlug.get(slug).push(rel);
+  }
+  return bySlug;
+}
+
+/**
  * Scan .innsigle/public/claims/*.attestation.json and map each subject back
  * to a source file. States: VALID | STALE | ORPHAN | AMBIGUOUS (plus INVALID
  * for unparsable claim files). AMBIGUOUS means several files share the claim's
@@ -171,7 +187,7 @@ function sourceFromUri(repoRoot, uri, claimName, slugOf) {
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
  *   attestation: object | null, state: string, source: string | null }>,
- *   unsealed: string[] }}
+ *   unsealed: string[], bySlug: Map<string, string[]> }}
  */
 export function collectStatus(project) {
   const { repoRoot, claimsDir } = project;
@@ -179,12 +195,9 @@ export function collectStatus(project) {
   const slugOf = (rel) => attestationSlug(repoRoot, join(repoRoot, rel), slugOpts(project));
   // Multi-candidate maps: slugs and legacy basenames can collide across
   // distinct files, so keep every candidate and disambiguate per claim.
-  const slugCandidates = new Map();
+  const slugCandidates = groupBySlug(project, files);
   const legacyCandidates = new Map();
   for (const rel of files) {
-    const slug = slugOf(rel);
-    if (!slugCandidates.has(slug)) slugCandidates.set(slug, []);
-    slugCandidates.get(slug).push(rel);
     const base = legacyBase(rel);
     if (!legacyCandidates.has(base)) legacyCandidates.set(base, []);
     legacyCandidates.get(base).push(rel);
@@ -277,7 +290,7 @@ export function collectStatus(project) {
       if (regexes.some((re) => re.test(rel))) unsealed.push(rel);
     }
   }
-  return { entries, unsealed };
+  return { entries, unsealed, bySlug: slugCandidates };
 }
 
 function nowIsoDefault() {

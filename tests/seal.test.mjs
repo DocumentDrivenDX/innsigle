@@ -119,6 +119,83 @@ describe("seal canonical attestation naming (PLAN-001 A1)", () => {
   });
 });
 
+describe("one claim file per document", () => {
+  function setupReviewed(name) {
+    const { repo, env } = setupRepo(name);
+    mkdirSync(join(repo, "docs/a"), { recursive: true });
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested\n");
+    let r = run(["seal", "docs/a/b.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    r = run(["review", "docs/a/b.md", "--reviewer-name", "Ada", "--yes"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    const attPath = join(repo, ".innsigle/public/claims/docs-a-b-md.attestation.json");
+    return { repo, env, attPath, before: readFileSync(attPath, "utf8") };
+  }
+
+  it("refuses a document that maps to another document's claim; --out is exempt", () => {
+    const { repo, env, attPath, before } = setupReviewed("clash");
+    writeFileSync(join(repo, "docs/a-b.md"), "# flat\n");
+    let r = run(["seal", "docs/a-b.md"], { cwd: repo, env });
+    assert.equal(r.status, 5, r.stderr);
+    assert.match(r.stderr, /docs\/a-b\.md: .*docs\/a\/b\.md.*attestation_key\.frontmatter/);
+    assert.equal(readFileSync(attPath, "utf8"), before);
+
+    r = run(["seal", "docs/a-b.md", "--out", join(repo, "flat.json")], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(attPath, "utf8"), before);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("--stale reports the clash, keeps that claim, and reseals the rest", () => {
+    const { repo, env, attPath, before } = setupReviewed("clash-stale");
+    writeFileSync(join(repo, "other.md"), "# other\n");
+    let r = run(["seal", "other.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(join(repo, "other.md"), "# other, edited\n");
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    writeFileSync(join(repo, "docs/a-b.md"), "# flat\n");
+    r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.notEqual(r.status, 0, r.stderr);
+    assert.match(r.stderr, /INVALID: .*docs\/a\/b\.md.*docs\/a-b\.md/);
+    assert.match(r.stderr, /ok: resealed other\.md/);
+    assert.equal(readFileSync(attPath, "utf8"), before);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("--stale does not move a legacy-named claim over another document's claim", () => {
+    const { repo, env } = setupRepo("clash-legacy");
+    const claims = join(repo, ".innsigle/public/claims");
+    mkdirSync(join(repo, "docs"), { recursive: true });
+    // docs/x.md maps to docs-x-md, which is also the legacy name of docs-x-md.txt.
+    writeFileSync(join(repo, "docs-x-md.txt"), "text\n");
+    let r = run(["seal", "docs-x-md.txt"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    const held = join(claims, "docs-x-md.attestation.json");
+    renameSync(join(claims, "docs-x-md-txt.attestation.json"), held);
+    const before = readFileSync(held, "utf8");
+    writeFileSync(join(repo, "docs/x.md"), "# x\n");
+    r = run(["seal", "docs/x.md", "--out", join(claims, "x.attestation.json")], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(join(repo, "docs/x.md"), "# x, edited\n");
+    r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.notEqual(r.status, 0, r.stderr);
+    assert.match(r.stderr, /INVALID: docs\/x\.md: .*docs-x-md\.txt/);
+    assert.equal(readFileSync(held, "utf8"), before);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("resealing an edited document keeps its reviews", () => {
+    const { repo, env, attPath, before } = setupReviewed("keep-reviews");
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    const r = run(["seal", "docs/a/b.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    const after = readFileSync(attPath, "utf8");
+    assert.notEqual(after, before);
+    assert.deepEqual(JSON.parse(after).reviews, JSON.parse(before).reviews);
+    rmSync(repo, { recursive: true, force: true });
+  });
+});
+
 describe("seal idempotence + self-verify (PLAN-001 A2)", () => {
   it("seal → seal is a no-op; --force re-seals", () => {
     const { repo, env, opLog } = setupRepo("a2");

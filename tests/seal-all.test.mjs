@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -266,6 +267,46 @@ describe("innsigle seal --all + publish (Helix pattern)", () => {
     const r = run(["seal", "--all"], { cwd: repo, env });
     assert.equal(r.status, 5, r.stderr + r.stdout);
     assert.match(r.stderr, /unknown key\(s\): feild/);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("two matched files with one claim name: exit 5 before any claim is written", () => {
+    const { repo, env } = setupRepo();
+    mkdirSync(join(repo, "content/a"), { recursive: true });
+    writeFileSync(join(repo, "content/a/b.md"), "# nested\n");
+    writeFileSync(join(repo, "content/a-b.md"), "# flat\n");
+    writeFileSync(join(repo, "content/0-first.md"), "# sorts first\n");
+    const r = run(["seal", "--all"], { cwd: repo, env });
+    assert.equal(r.status, 5, r.stderr);
+    assert.match(r.stderr, /content\/a-b\.md: .*content\/a\/b\.md/);
+    const claims = join(repo, ".innsigle/public/claims");
+    assert.deepEqual(readdirSync(claims).filter((n) => n.endsWith(".attestation.json")), []);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("a file outside content_globs blocks a shared claim name only when the claim is its own", () => {
+    const { repo, env } = setupRepo();
+    mkdirSync(join(repo, "content"), { recursive: true });
+    writeFileSync(join(repo, "README.md"), "# root\n");
+    let r = run(["seal", "README.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(join(repo, "content/README.md"), "# content\n");
+    const attPath = join(repo, ".innsigle/public/claims/README-md.attestation.json");
+    const before = readFileSync(attPath, "utf8");
+    r = run(["seal", "--all"], { cwd: repo, env });
+    assert.equal(r.status, 5, r.stderr);
+    assert.match(r.stderr, /content\/README\.md: .*README\.md/);
+    assert.equal(readFileSync(attPath, "utf8"), before);
+
+    rmSync(attPath);
+    for (const args of [["seal", "content/README.md"], ["seal", "--all"]]) {
+      r = run(args, { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr);
+    }
+    assert.equal(
+      JSON.parse(readFileSync(attPath, "utf8")).payload.subjects[0].uri,
+      "https://docs.example/site/README/",
+    );
     rmSync(repo, { recursive: true, force: true });
   });
 

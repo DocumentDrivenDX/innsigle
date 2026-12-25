@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -25,7 +26,7 @@ import {
   validateConfig,
 } from "./config.mjs";
 import { proposeColo, syncProvenance, validateHumanInput } from "./provenance/index.mjs";
-import { checkAttestation, collectStatus, filesMatchingGlobs } from "./status.mjs";
+import { checkAttestation, collectStatus, filesMatchingGlobs, globToRegExp, groupBySlug } from "./status.mjs";
 import { carryOver, confirmTTY } from "./review.mjs";
 import { attachEvidence, evidenceLines } from "./evidence.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
@@ -132,10 +133,10 @@ function resolveColophon(args, project, contentPath) {
   return structuredClone(EXAMPLE_COLO[kind]);
 }
 
-/** The colophon of the claim being replaced, if it can be read. */
-function previousColophon(path) {
+/** The payload of the claim being replaced, if it can be read. */
+function previousPayload(path) {
   try {
-    return JSON.parse(readFileSync(path, "utf8")).payload.colophon;
+    return JSON.parse(readFileSync(path, "utf8")).payload;
   } catch {
     return undefined;
   }
@@ -198,24 +199,48 @@ function signAttestation(claim, privateKeyPem, nowIso) {
 /**
  * With `attestation_key.frontmatter` configured, every sealed file needs a
  * valid, unique id — otherwise the seal would silently fall back to the path
- * key and orphan on the next rename. Returns a problem string or null.
+ * key and orphan on the next rename. Every file also needs a claim name of its
+ * own; pass `bySlug` as null when the claim is not written to its default path.
+ * Returns a problem string or null.
  */
-function docIdProblem(project, abs, rel) {
+function claimNameProblem(project, abs, rel, bySlug) {
   const keyPath = project.config?.attestation_key?.frontmatter;
-  if (!keyPath) return null;
-  const id = docIdOf(abs, keyPath);
-  if (!id) return `${rel}: no ${keyPath} in front matter (attestation_key is configured)`;
-  if (!DOC_ID_PATTERN.test(id)) {
-    return `${rel}: ${keyPath} ${JSON.stringify(id)} must match ${DOC_ID_PATTERN} (lowercase, [a-z0-9._-])`;
+  if (keyPath) {
+    const id = docIdOf(abs, keyPath);
+    if (!id) return `${rel}: no ${keyPath} in front matter (attestation_key is configured)`;
+    if (!DOC_ID_PATTERN.test(id)) {
+      return `${rel}: ${keyPath} ${JSON.stringify(id)} must match ${DOC_ID_PATTERN} (lowercase, [a-z0-9._-])`;
+    }
   }
+  return bySlug && slugClash(project, abs, rel, bySlug);
+}
+
+function inContentGlobs(project, rel) {
   const globs = project.config.content_globs;
-  if (Array.isArray(globs) && globs.length) {
-    const clash = filesMatchingGlobs(project.repoRoot, globs).filter(
-      (r) => r !== rel && docIdOf(join(project.repoRoot, r), keyPath) === id,
-    );
-    if (clash.length) return `${rel}: ${keyPath} ${JSON.stringify(id)} is also used by ${clash.join(", ")}`;
-  }
-  return null;
+  return !Array.isArray(globs) || !globs.length || globs.some((g) => globToRegExp(g).test(rel));
+}
+
+/**
+ * Problem string when another document seals to the same claim name: one that
+ * is project content, or whose current bytes the claim already there covers.
+ */
+function slugClash(project, abs, rel, bySlug) {
+  const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
+  const self = realpathSync(abs);
+  const others = (bySlug.get(slug) || []).filter((r) => realpathSync(join(project.repoRoot, r)) !== self);
+  if (!others.length) return null;
+  const stored = previousPayload(join(project.claimsDir, `${slug}.attestation.json`));
+  const sealed = stored?.subjects?.[0]?.digest?.value;
+  const clash = others.filter(
+    (r) => inContentGlobs(project, r) || (sealed && sha256Hex(readFileSync(join(project.repoRoot, r))) === sealed),
+  );
+  if (!clash.length) return null;
+  return `${rel}: claim name ${slug} is also used by ${clash.join(", ")}; ${nameFix(project)}`;
+}
+
+function nameFix(project) {
+  const keyPath = project.config?.attestation_key?.frontmatter;
+  return keyPath ? `give each document its own ${keyPath}` : "rename one or configure attestation_key.frontmatter";
 }
 
 function loadKeysDoc(project) {
@@ -302,7 +327,8 @@ function runSealStale(args, deps) {
   const issuer = issuerFromProject(project, err);
   if (!issuer) return 5;
 
-  const { entries } = collectStatus(project);
+  const { entries, bySlug } = collectStatus(project);
+  let failures = 0;
   // AMBIGUOUS claims (colliding slug/legacy keys, no digest match) are never
   // resealed: signing would risk asserting the wrong file's provenance and
   // deleting the correct claim (F1). Skip with a warning; resolve manually.
@@ -314,16 +340,33 @@ function runSealStale(args, deps) {
         (cands ? ` (${cands})` : "") +
         " and none matches the claim digest — not resealing, not deleting",
     );
+    const rel = bySlug.has(e.name) && e.candidates.find((r) => inContentGlobs(project, r));
+    const clash = rel && slugClash(project, join(project.repoRoot, rel), rel, bySlug);
+    if (clash) {
+      err(`INVALID: ${clash}`);
+      failures++;
+    }
   }
   const stale = entries.filter((e) => e.state === "STALE");
-  if (!stale.length) {
+  if (!stale.length && !failures) {
     log("up to date: no stale claims");
     return 0;
   }
 
-  let failures = 0;
   for (const e of stale) {
     const srcAbs = join(project.repoRoot, e.source);
+    const outPath = defaultAttestationPath(project.repoRoot, srcAbs, slugOpts(project));
+    // A legacy-named claim moves to outPath, which may hold another document's claim.
+    const holder = entries.find((x) => x.claimPath === outPath && x.source !== e.source);
+    const clash =
+      slugClash(project, srcAbs, e.source, bySlug) ||
+      (holder &&
+        `${e.source}: ${holder.fname} already holds the claim of ${holder.source || "another document"}; ${nameFix(project)}`);
+    if (clash) {
+      err(`INVALID: ${clash}`);
+      failures++;
+      continue;
+    }
     const contentBytes = readFileSync(srcAbs);
     const old = e.attestation.payload;
     if (old.colophon?.evidence) {
@@ -348,7 +391,6 @@ function runSealStale(args, deps) {
       nowIso,
     });
     const attestation = signAttestation(claim, material.pem, nowIso);
-    const outPath = defaultAttestationPath(project.repoRoot, srcAbs, slugOpts(project));
     const res = writeVerified({ outPath, attestation, project, contentBytes });
     if (!res.ok) {
       err(`INVALID: reseal self-verify failed for ${e.source} (${res.reason})`);
@@ -399,6 +441,14 @@ function runSealAll(args, deps) {
   const files = filesMatchingGlobs(project.repoRoot, globs);
   if (!files.length) {
     err("INVALID: content_globs matched no files");
+    return 5;
+  }
+  const bySlug = groupBySlug(project);
+  const nameProblems = files
+    .map((rel) => claimNameProblem(project, join(project.repoRoot, rel), rel, bySlug))
+    .filter(Boolean);
+  if (nameProblems.length) {
+    for (const problem of nameProblems) err(`INVALID: ${problem}`);
     return 5;
   }
 
@@ -452,11 +502,6 @@ function runSealAll(args, deps) {
     const abs = join(project.repoRoot, rel);
     const contentBytes = readFileSync(abs);
     const digestHex = sha256Hex(contentBytes);
-    const idProblem = docIdProblem(project, abs, rel);
-    if (idProblem) {
-      err(`INVALID: ${idProblem}`);
-      return 5;
-    }
     const outPath = defaultAttestationPath(project.repoRoot, abs, slugOpts(project));
     const sidecarPath = join(dirname(abs), "colo.json");
     let sidecarColo = null;
@@ -504,7 +549,7 @@ function runSealAll(args, deps) {
       );
       return 5;
     }
-    const previous = existsSync(outPath) ? previousColophon(outPath) : undefined;
+    const previous = existsSync(outPath) ? previousPayload(outPath)?.colophon : undefined;
     if (previous?.evidence) {
       let sameContent = false;
       try {
@@ -711,6 +756,17 @@ export function runSeal(args, deps) {
   const issuer = issuerFromProject(project, err);
   if (!issuer) return 5;
 
+  const nameProblem = claimNameProblem(
+    project,
+    resolve(contentPath),
+    relative(project.repoRoot, resolve(contentPath)).split("\\").join("/"),
+    arg(args, "--out") ? null : groupBySlug(project),
+  );
+  if (nameProblem) {
+    err(`INVALID: ${nameProblem}`);
+    return 5;
+  }
+
   const auto = args.includes("--auto");
   let colophon;
   let autoSync = null;
@@ -781,11 +837,6 @@ export function runSeal(args, deps) {
   const uri =
     arg(args, "--uri") || guessContentUri(project.config, project.repoRoot, contentPath);
 
-  const idProblem = docIdProblem(project, resolve(contentPath), relative(project.repoRoot, resolve(contentPath)).split("\\").join("/"));
-  if (idProblem) {
-    err(`INVALID: ${idProblem}`);
-    return 5;
-  }
   const contentBytes = readFileSync(contentPath);
   const digestHex = sha256Hex(contentBytes);
   const outPath =
@@ -835,7 +886,7 @@ export function runSeal(args, deps) {
     }
   }
 
-  if (!colophon.evidence && previousColophon(outPath)?.evidence) {
+  if (!colophon.evidence && previousPayload(outPath)?.colophon?.evidence) {
     log("warn: the previous claim carried evidence and this one will not (pass --evidence <ledger.json> to keep it)");
   }
 
