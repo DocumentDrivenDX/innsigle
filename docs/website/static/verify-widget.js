@@ -56,14 +56,14 @@ function colophonProblem(p) {
   return null;
 }
 
-async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }) {
-  const payload = attestation?.payload;
-  const problem = colophonProblem(payload);
-  if (problem) return { ok: false, reason: `schema: ${problem}` };
-  if (!Array.isArray(attestation.signatures) || !attestation.signatures.length) {
-    return { ok: false, reason: "schema: missing signatures" };
-  }
-  const sigBlock = attestation.signatures[0];
+const REVIEW_TYPE = "https://innsigle.dev/claim/review/v1";
+const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * Check a signed payload against the keys document: key lookup, key status,
+ * content digest (when `contentHash` is given), fingerprint and signature.
+ */
+async function checkSigned({ payload, sigBlock, keysDoc, contentHash }) {
   if (sigBlock.alg && sigBlock.alg !== "ed25519") {
     return { ok: false, reason: `unsupported_alg: ${sigBlock.alg}` };
   }
@@ -86,8 +86,7 @@ async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }
   }
 
   const subject = payload.subjects[0];
-  const contentHash = toHex(await sha256Bytes(contentBytes));
-  if (subject.digest.value !== contentHash) {
+  if (contentHash && subject.digest.value !== contentHash) {
     return {
       ok: false,
       reason: `content_mismatch: expected ${subject.digest.value} got ${contentHash}`,
@@ -122,15 +121,102 @@ async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }
   const sigBytes = b64urlDecode(sigBlock.sig);
   const valid = await crypto.subtle.verify({ name: "Ed25519" }, cryptoKey, sigBytes, payloadDigest);
   if (!valid) return { ok: false, reason: "bad_signature" };
+  return { ok: true, key };
+}
+
+/** No project config here: only the keys document can say a key is human. */
+function isHumanKey(key, keys) {
+  if (keys.some((k) => k.key_id === key.key_id && k.role === "build")) return false;
+  if (key.role === "human") return true;
+  const active = keys.filter((k) => !k.revoked_at);
+  return active.length === 1 && active[0] === key && !keys.some((k) => k.role === "build");
+}
+
+function isUtcTime(value) {
+  return typeof value === "string" && RFC3339_UTC.test(value);
+}
+
+function isFilledString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/** Same rules as validateReviewPayload (src/review.mjs). */
+function isReviewPayload({ innsigle, type, issued_at: issuedAt, issuer, subjects, review, ...rest }) {
+  const { reviewer, scope = "full", expires_at: expiresAt } = review;
+  const digest = subjects[0].digest;
+  return (
+    innsigle === "1" &&
+    type === REVIEW_TYPE &&
+    isUtcTime(issuedAt) &&
+    Boolean(issuer.id && issuer.name) &&
+    /^ed25519:[0-9a-f]{32}$/.test(issuer.key_id) &&
+    Boolean(issuer.key_url && new URL(issuer.key_url)) &&
+    Array.isArray(subjects) &&
+    subjects.length === 1 &&
+    digest.alg === "sha256" &&
+    /^[0-9a-f]{64}$/.test(digest.value) &&
+    !("colophon" in rest) &&
+    review.schema_version === "1" &&
+    !("composition" in review || "human_input" in review) &&
+    reviewer.key_id === issuer.key_id &&
+    (reviewer.name === undefined || isFilledString(reviewer.name)) &&
+    (scope === "full" ||
+      (Array.isArray(scope) && scope.length > 0 && scope.every(isFilledString) && new Set(scope).size === scope.length)) &&
+    (expiresAt === undefined ||
+      (isUtcTime(expiresAt) &&
+        !Number.isNaN(Date.parse(expiresAt)) &&
+        !(Date.parse(expiresAt) <= Date.parse(issuedAt))))
+  );
+}
+
+/**
+ * Same rules as checkReview (src/review.mjs). Reviews sit outside the
+ * authorship signature, so each one is checked on its own.
+ * @returns {Promise<{ state: "reviewed" | "stale" | "expired", name: string } | null>} null when unverifiable
+ */
+async function checkReviewInBrowser(review, keysDoc, contentHash) {
+  try {
+    const { payload, signatures } = review;
+    const sigBlock = signatures[0];
+    if (!isReviewPayload(payload) || ![undefined, "ed25519"].includes(sigBlock.alg)) return null;
+    const { reviewer, expires_at: expiresAt } = payload.review;
+    const res = await checkSigned({ payload, sigBlock, keysDoc });
+    if (!res.ok || !isHumanKey(res.key, keysDoc.keys)) return null;
+    let state = "reviewed";
+    if (payload.subjects[0].digest.value !== contentHash) state = "stale";
+    else if (expiresAt !== undefined && Date.parse(expiresAt) <= Date.now()) state = "expired";
+    return { state, name: reviewer.name || reviewer.key_id };
+  } catch {
+    return null;
+  }
+}
+
+async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }) {
+  const payload = attestation?.payload;
+  const problem = colophonProblem(payload);
+  if (problem) return { ok: false, reason: `schema: ${problem}` };
+  if (!Array.isArray(attestation.signatures) || !attestation.signatures.length) {
+    return { ok: false, reason: "schema: missing signatures" };
+  }
+  const sigBlock = attestation.signatures[0];
+  const contentHash = toHex(await sha256Bytes(contentBytes));
+  const res = await checkSigned({ payload, sigBlock, keysDoc, contentHash });
+  if (!res.ok) return res;
+  const reviews = await Promise.all(
+    (Array.isArray(attestation.reviews) ? attestation.reviews : []).map((r) =>
+      checkReviewInBrowser(r, keysDoc, contentHash),
+    ),
+  );
 
   return {
     ok: true,
     issuer: payload.issuer,
     colophon: payload.colophon,
-    subject,
+    subject: payload.subjects[0],
     sigBlock,
-    keyRole: key.role || "signing",
-    reviews: Array.isArray(attestation.reviews) ? attestation.reviews : [],
+    keyRole: res.key.role || "signing",
+    reviews: reviews.filter(Boolean),
+    unverifiedReviews: reviews.filter((r) => !r).length,
     contentHash,
   };
 }
@@ -189,11 +275,11 @@ function mount(container) {
       colo.human_input && typeof colo.human_input.percent === "number"
         ? `<dt>Human input</dt><dd>${escapeHtml(colo.human_input.percent)}% (declared, method ${escapeHtml(colo.human_input.method || "hi1")})</dd>`
         : "";
-    const reviews = res.reviews.length
-      ? `<dt>Reviews</dt><dd>${res.reviews
-          .map((r) => escapeHtml(r?.payload?.review?.reviewer?.name || r?.payload?.issuer?.key_id || "reviewer"))
-          .join(", ")}</dd>`
-      : "";
+    const reviewItems = res.reviews.map((r) => `${escapeHtml(r.name)} (${r.state})`);
+    if (res.unverifiedReviews) {
+      reviewItems.push(`${res.unverifiedReviews} review${res.unverifiedReviews === 1 ? "" : "s"} could not be verified`);
+    }
+    const reviews = reviewItems.length ? `<dt>Reviews</dt><dd>${reviewItems.join(", ")}</dd>` : "";
     const ev = colo.evidence?.totals
       ? `<dt>Evidence</dt><dd>${escapeHtml(colo.evidence.schema)} — ${escapeHtml(colo.evidence.totals.units)} units</dd>`
       : "";

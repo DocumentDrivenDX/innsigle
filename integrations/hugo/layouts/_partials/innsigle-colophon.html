@@ -2,9 +2,12 @@
   Innsigle colophon seal.
 
   A seal appears only when a claim in .innsigle/public/claims/ names this
-  page's SOURCE file and its sha256 digest still matches the current source
-  bytes. An edited-but-not-resealed page renders no seal and emits a build
-  warning, rather than a seal that would fail verification.
+  page's SOURCE file, its sha256 digest still matches the current source
+  bytes, and .innsigle/public/verified.json lists this exact claim file as
+  verified. Hugo cannot check the signature itself, so run
+  `innsigle verify --all --write-results` before every build. A page that
+  fails any of these renders no seal and emits a build warning, rather than a
+  seal that would fail verification.
 
   The signature covers the markdown source, never these HTML bytes. The page
   quotes the source attestation verbatim as application/innsigle+json so a
@@ -20,6 +23,9 @@
   Call it from wherever your theme ends a page. Produce claims with
   `innsigle seal --all`, and check the wiring with `innsigle doctor --hugo`.
 */ -}}
+{{- $results := dict }}
+{{- with resources.Get "innsigle/verified.json" }}{{ $results = (.Content | transform.Unmarshal).claims }}{{ end }}
+{{- partialCached "innsigle-results-check.html" $results }}
 {{- with .File }}
 {{- $rel := .Path }}
 {{- /* strings.Trim takes (input, cutset): the slug is the first argument */ -}}
@@ -51,6 +57,12 @@
   {{- end }}
 {{- else }}
 {{- $raw := $claimRes.Content }}
+{{- $checked := index $results (printf "%s.attestation.json" $slug) | default dict }}
+{{- if ne $checked.sha256 (sha256 $raw) }}
+  {{- /* innsigle-results-check.html warns about this once per build */ -}}
+{{- else if not $checked.verified }}
+  {{- warnf "innsigle: the claim for %s did not verify (edited since sealing? see `innsigle verify --all`); no seal rendered" $rel }}
+{{- else }}
 {{- $jsonSafe := replace $raw "<" `\u003c` }}
 {{- $att := $raw | transform.Unmarshal }}
 {{- $payload := $att.payload }}
@@ -67,7 +79,6 @@
 {{- $issuer := $payload.issuer }}
 {{- $sig := index (default (slice dict) $att.signatures) 0 }}
 {{- $hi := $colo.human_input }}
-{{- $reviews := default (slice) $att.reviews }}
 {{- $evidence := $colo.evidence }}
 {{- /* key role and endorsement come from the issuer document, not the claim */ -}}
 {{- $keysDoc := dict }}
@@ -100,14 +111,12 @@
         {{- with $hi }}
         <dt>Human input</dt><dd>{{ printf "%.0f" (float .percent) }}% (method {{ .method | default "hi1" }}, declared from the maker's session journal)</dd>
         {{- end }}
-        {{- range $reviews }}
-          {{- $rpl := .payload }}
-          {{- if and $rpl $rpl.review }}
-            {{- $rev := $rpl.review }}
-            {{- $who := $rev.reviewer.name | default $rev.reviewer.key_id }}
-            {{- $stale := ne (index $rpl.subjects 0).digest.value $subject.digest.value }}
+        {{- range $checked.reviews }}
+          {{- $rpl := (index $att.reviews (int .)).payload }}
+          {{- $rev := $rpl.review }}
+          {{- $who := $rev.reviewer.name | default $rev.reviewer.key_id }}
+          {{- $stale := ne (index $rpl.subjects 0).digest.value $subject.digest.value }}
         <dt>Human review</dt><dd>{{ if $stale }}stale review{{ else }}reviewed{{ end }} by {{ $who }} ({{ $rev.scope | default "full" }}, {{ $rpl.issued_at }})</dd>
-          {{- end }}
         {{- end }}
         {{- with $evidence }}
           {{- $tot := .totals }}
@@ -134,4 +143,24 @@
 </div>
 {{- end }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- define "partials/innsigle-results-check.html" }}
+  {{- $results := . }}
+  {{- $checkedAt := false }}
+  {{- if os.FileExists ".innsigle/public/verified.json" }}
+    {{- $checkedAt = (os.Stat ".innsigle/public/verified.json").ModTime }}
+  {{- end }}
+  {{- range resources.Match "innsigle/claims/*.attestation.json" }}
+    {{- $file := path.Base .Name }}
+    {{- $outdated := ne (index $results $file | default dict).sha256 (sha256 .Content) }}
+    {{- $path := printf ".innsigle/public/claims/%s" $file }}
+    {{- if and $checkedAt (os.FileExists $path) }}
+      {{- if (os.Stat $path).ModTime.After $checkedAt }}{{ $outdated = true }}{{ end }}
+    {{- end }}
+    {{- if $outdated }}
+      {{- /* constant text: Hugo prints an identical warning once per build */ -}}
+      {{- warnf "innsigle: seal check results are missing or out of date; only seals and reviews they list for the current claims are shown; run `innsigle verify --all --write-results` before the site build" }}
+    {{- end }}
+  {{- end }}
 {{- end }}

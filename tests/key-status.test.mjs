@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { b64url, generateEd25519, sha256Hex, signPayload } from "../src/crypto.mjs";
 import { checkAttestation, checkColophonAttestation } from "../src/status.mjs";
-import { checkReview, ENDORSEMENT_TYPE, makeRoles, REVIEW_TYPE } from "../src/review.mjs";
+import { checkReview, ENDORSEMENT_TYPE, makeRoles, REVIEW_TYPE, validateReviewPayload } from "../src/review.mjs";
 import { checkDerivation, DERIVATION_TYPE } from "../src/derive.mjs";
 import { verifyEndorsementAttestation } from "../src/verify-remote.mjs";
 
@@ -153,7 +153,7 @@ describe("colophon claim schema: library, CLI and browser verifier agree", () =>
   }
 });
 
-describe("key status: library and browser verifier agree", () => {
+describe("signature alg and key status: library and browser verifier agree", () => {
   let dir;
   let verifyInBrowser;
 
@@ -162,6 +162,14 @@ describe("key status: library and browser verifier agree", () => {
     verifyInBrowser = await loadWidget(dir);
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("signature alg: empty means ed25519, another value is refused", async () => {
+    for (const [alg, ok] of [[undefined, true], [null, true], ["", true], ["rsa", false]]) {
+      const f = fixture({}, BEFORE);
+      f.attestation.signatures[0].alg = alg;
+      for (const res of [checkAttestation(f), await verifyInBrowser(f)]) assert.equal(res.ok, ok, res.reason);
+    }
+  });
 
   for (const [name, lifecycle, issuedAt, reason] of CASES) {
     it(`library: ${name}`, () => {
@@ -176,16 +184,6 @@ describe("key status: library and browser verifier agree", () => {
     });
   }
 });
-
-// [name, signed issued_at, unsigned signed_at, acceptable]
-const ENVELOPE_CASES = [
-  ["issued before the key event, signed after", BEFORE, AFTER, true],
-  ["issued after the key event, envelope backdated", AFTER, BEFORE, false],
-];
-const EVENTS = [
-  ["retired", retired, "retired_key"],
-  ["superseded", superseded, "revoked_key"],
-];
 
 const contentBytes = Buffer.from("<p>hi</p>\n");
 const digest = { alg: "sha256", value: sha256Hex(contentBytes) };
@@ -210,6 +208,121 @@ function signed(k, type, issuedAt, signedAt, body) {
     signatures: [{ key_id: k.keyId, alg: "ed25519", sig: b64url(signPayload(payload, k.privateKeyPem)), signed_at: signedAt }],
   };
 }
+
+describe("browser verifier: reviews", () => {
+  let dir;
+  let verifyInBrowser;
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), "innsigle-widget-reviews-"));
+    verifyInBrowser = await loadWidget(dir);
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const human = newKey({ role: "human" });
+  const build = newKey({ role: "build" });
+  const reviewAs = (k, { name = "Ada", ...extra } = {}, subjectDigest = digest) =>
+    signed(k, REVIEW_TYPE, BEFORE, BEFORE, {
+      subjects: [{ digest: subjectDigest }],
+      review: { schema_version: "1", reviewer: { name, key_id: k.keyId }, ...extra },
+    });
+  const check = (reviews, keys = [human.entry, build.entry]) => {
+    const attestation = signed(human, "https://innsigle.dev/claim/colophon/v1", BEFORE, BEFORE, {
+      subjects: [{ digest }],
+      colophon: { schema_version: "1", composition: "human-authored", ingredients: [] },
+    });
+    return verifyInBrowser({ attestation: { ...attestation, reviews }, keysDoc: { keys }, contentBytes });
+  };
+
+  it("names the reviewer of a verified review, with its state", async () => {
+    const other = { alg: "sha256", value: sha256Hex("other bytes") };
+    for (const [review, state] of [
+      [reviewAs(human), "reviewed"],
+      [reviewAs(human, { expires_at: "2999-01-01T00:00:00Z" }), "reviewed"],
+      [reviewAs(human, {}, other), "stale"],
+      [reviewAs(human, { expires_at: RETIRED }), "expired"],
+    ]) {
+      const res = await check([review]);
+      assert.equal(res.ok, true, res.reason);
+      assert.deepEqual(res.reviews, [{ state, name: "Ada" }]);
+      assert.equal(res.unverifiedReviews, 0);
+    }
+  });
+
+  it("only counts reviews that do not verify, and keeps the authorship result", async () => {
+    const good = reviewAs(human);
+    const badSignature = structuredClone(good);
+    badSignature.payload.review.reviewer.name = "Someone Else";
+    const wrongType = signed(human, ENDORSEMENT_TYPE, BEFORE, BEFORE, {
+      subjects: [{ digest }],
+      review: { schema_version: "1", reviewer: { name: "Ada", key_id: human.keyId } },
+    });
+    const withAlg = (alg) => ({ ...good, signatures: [{ ...good.signatures[0], alg }] });
+    const bad = [
+      ...["", null, 0, false, "rsa", ["ed25519"]].map(withAlg),
+      { payload: good.payload },
+      badSignature,
+      wrongType,
+      reviewAs(build),
+      reviewAs(newKey({ role: "human" })),
+      { payload: good.payload, signatures: [null] },
+      null,
+      "review",
+    ];
+    const res = await check([...bad, good, withAlg(undefined)]);
+    assert.equal(res.ok, true, res.reason);
+    assert.deepEqual(res.reviews, Array(2).fill({ state: "reviewed", name: "Ada" }));
+    assert.equal(res.unverifiedReviews, bad.length);
+    assert.equal((await check({ not: "a list" })).ok, true);
+  });
+
+  it("does not name the reviewer of a signed review that breaks the review schema", async () => {
+    const { payload: valid } = reviewAs(human);
+    const malformed = [
+      (p) => { p.innsigle = "2"; },
+      (p) => { p.issued_at = "2026-02-01"; },
+      (p) => { delete p.issuer.name; },
+      (p) => { p.issuer.key_url = "keys.json"; },
+      (p) => { p.subjects.push(p.subjects[0]); },
+      (p) => { p.subjects[0].digest.value = "abc"; },
+      (p) => { p.colophon = {}; },
+      (p) => { p.review.schema_version = "2"; },
+      (p) => { p.review.composition = "human-authored"; },
+      (p) => { p.review.human_input = {}; },
+      (p) => { p.review.reviewer.name = " "; },
+      (p) => { p.review.scope = []; },
+      (p) => { p.review.scope = ["c1", "c1"]; },
+      (p) => { p.review.expires_at = "2999-01-01"; },
+      (p) => { p.review.expires_at = p.issued_at; },
+      (p) => { p.review.expires_at = "2026-13-45T00:00:00Z"; },
+    ].map((change) => {
+      const payload = structuredClone(valid);
+      change(payload);
+      assert.notEqual(validateReviewPayload(payload), null);
+      return signed(human, REVIEW_TYPE, BEFORE, BEFORE, payload);
+    });
+    const res = await check([...malformed, reviewAs(human, { scope: ["c1", "c2"] })]);
+    assert.equal(res.ok, true, res.reason);
+    assert.deepEqual(res.reviews, [{ state: "reviewed", name: "Ada" }]);
+    assert.equal(res.unverifiedReviews, malformed.length);
+  });
+
+  it("without a human role, only a sole active key in a document with no build key counts", async () => {
+    const { role, ...plain } = human.entry;
+    assert.equal((await check([reviewAs(human)], [plain])).reviews.length, 1);
+    assert.equal((await check([reviewAs(human)], [plain, newKey().entry])).reviews.length, 0);
+    assert.equal((await check([reviewAs(human)], [plain, newKey({ role: "build", ...superseded }).entry])).reviews.length, 0);
+  });
+});
+
+// [name, signed issued_at, unsigned signed_at, acceptable]
+const ENVELOPE_CASES = [
+  ["issued before the key event, signed after", BEFORE, AFTER, true],
+  ["issued after the key event, envelope backdated", AFTER, BEFORE, false],
+];
+const EVENTS = [
+  ["retired", retired, "retired_key"],
+  ["superseded", superseded, "revoked_key"],
+];
 
 const reviewBy = (k, issuedAt, signedAt = issuedAt) =>
   signed(k, REVIEW_TYPE, issuedAt, signedAt, {

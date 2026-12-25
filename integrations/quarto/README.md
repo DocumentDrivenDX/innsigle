@@ -5,10 +5,12 @@ website. Two files, both vendored into your Quarto project:
 
 - `innsigle.lua` — a Pandoc/Quarto filter that appends a colophon footer
   to any HTML page covered by a verified claim, and suppresses the footer
-  (with a render warning) when the page was edited after sealing.
+  (with a render warning) when the claim did not verify or the page was edited
+  after sealing.
 - `publish-innsigle` — a post-render hook that copies the Innsigle public
   tree (issuer keys + claim attestations) into the rendered site at
-  `/.well-known/innsigle/`, so seals are verifiable by third parties.
+  `/.well-known/innsigle/`, so seals are verifiable by third parties. It also
+  prints one warning when the verify step below was not run.
 
 ## Install
 
@@ -29,6 +31,22 @@ filters:
 ```sh
 chmod +x publish-innsigle
 ```
+
+Then verify the claims before every render:
+
+```sh
+innsigle verify --all --write-results
+quarto render
+```
+
+The filter does not check signatures, so the verify step does it and writes
+`.innsigle/public/verified.json`. **A site that does not add the verify step
+stops showing seals.** The render then prints one warning that names the command
+and does not fail. An entry counts only for the claim file as it was when
+checked, so run the step again after sealing or reviewing. It exits nonzero when
+any claim is not VALID and still writes the file. When the configuration or the
+issuer keys cannot be read, it leaves no results file. The file is a build
+product: do not commit it. `innsigle init` adds it to `.innsigle/.gitignore`.
 
 The filter needs `openssl` on `PATH` (used for sha256; present on macOS
 and typical Linux hosts).
@@ -52,10 +70,11 @@ Claim filenames use the canonical slug contract shared with the CLI
 non-alphanumeric characters collapsed to `-`, plus `.attestation.json` —
 for example `posts/hello/index.qmd` →
 `posts-hello-index-qmd.attestation.json`. The filter checks the
-slug-named claim first and falls back to scanning the rest of
-`.innsigle/public/claims/`, so legacy basename-named attestations keep
-matching by subject URI. In the CLI, a legacy-named claim still verifies when
-you name it; status and sealing use current names only and report a legacy file.
+slug-named claim first and falls back to matching the rest of
+`.innsigle/public/claims/` by subject URI. A legacy basename-named attestation
+renders no footer, because `innsigle verify --all` reports it as LEGACY: rename
+it to the current name of its document, or seal the document again and delete it.
+`innsigle verify <file>` still accepts it.
 
 At render time, `publish-innsigle` copies `.innsigle/public/` into
 `$QUARTO_PROJECT_OUTPUT_DIR/.well-known/innsigle/` (default `_site`), so
@@ -72,8 +91,10 @@ The footer's "attestation file" link points at that published path.
 
 A claim matches a page when one of its subjects' URIs has a path equal to
 `/<project-relative-source-path>` (e.g. `https://example.com/index.qmd`
-for `index.qmd`) **and** the subject's sha256 digest matches the current
-source bytes. Only then does the colophon footer render.
+for `index.qmd`), the subject's sha256 digest matches the current source
+bytes, **and** the verify step listed that claim file as verified. Only then
+does the colophon footer render. A human review whose own signature did not
+verify is left out of the footer.
 
 ## Re-seal after every edit
 
@@ -91,6 +112,7 @@ displayed. To restore the footer:
 
 ```sh
 innsigle seal path/to/page.qmd
+innsigle verify --all --write-results
 quarto render
 ```
 

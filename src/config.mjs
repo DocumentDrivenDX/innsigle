@@ -121,6 +121,8 @@ export const PATHS = {
   public: `${DIR_NAME}/public`,
   keys: `${DIR_NAME}/public/keys.json`,
   claims_dir: `${DIR_NAME}/public/claims`,
+  /** Written by `verify --all --write-results`; read by the Hugo and Quarto templates. */
+  verified: `${DIR_NAME}/public/verified.json`,
   /** Optional default colophon for `innsigle seal`. */
   colo: `${DIR_NAME}/colo.json`,
   readme: `${DIR_NAME}/README.md`,

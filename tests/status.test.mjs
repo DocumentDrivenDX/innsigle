@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { sha256Hex } from "../src/crypto.mjs";
 import { REVIEW_TYPE } from "../src/review.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -161,10 +162,12 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
       assert.equal(readFileSync(legacy, "utf8"), before);
     }
 
-    r = run(["verify", "--all"], { cwd: repo, env });
+    r = run(["verify", "--all", "--write-results"], { cwd: repo, env });
     assert.equal(r.status, 1, r.stderr + r.stdout);
     assert.match(r.stdout, /^VALID x\.html \(x-html\.attestation\.json\)$/m);
     assert.match(r.stdout, line);
+    const { claims: results } = JSON.parse(readFileSync(join(repo, ".innsigle/public/verified.json"), "utf8"));
+    assert.deepEqual(results["x.attestation.json"], { sha256: sha256Hex(before), verified: false, reviews: [] });
 
     mkdirSync(join(repo, "public"));
     const kept = [

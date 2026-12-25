@@ -1,11 +1,13 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import {
   attestationSlug,
+  findRepoRoot,
   isCurrentName,
   legacyAttestationName,
   loadProject,
+  PATHS,
   realpathish,
   slugOpts,
 } from "./config.mjs";
@@ -15,6 +17,7 @@ import {
   annotateReviews,
   reviewColumnWanted,
   reviewLabel,
+  writeJsonAtomic,
 } from "./review.mjs";
 
 /** Directories never scanned for content sources. */
@@ -28,7 +31,7 @@ const SKIP_DIRS = new Set([".git", "node_modules", ".innsigle"]);
  */
 export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   const payload = attestation?.payload;
-  if (!payload?.innsigle || !Array.isArray(attestation.signatures) || !attestation.signatures.length) {
+  if (!payload?.innsigle || !Array.isArray(attestation.signatures) || !attestation.signatures[0]) {
     return { ok: false, reason: "schema" };
   }
   const sigBlock = attestation.signatures[0];
@@ -170,7 +173,7 @@ export function globToRegExp(glob) {
  *
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
- *   attestation?: any, state: string, source: string | null, candidates?: string[] }>,
+ *   sha256?: string, attestation?: any, state: string, source: string | null, candidates?: string[] }>,
  *   unsealed: string[], rivalsOf: (path: string) => string[] }}
  */
 export function collectStatus(project) {
@@ -212,28 +215,31 @@ export function collectStatus(project) {
   for (const fname of fnames) {
     const name = fname.slice(0, -".attestation.json".length);
     const claimPath = join(claimsDir, fname);
+    let sha256;
+    let attestation;
+    try {
+      const claimBytes = readFileSync(claimPath);
+      sha256 = sha256Hex(claimBytes);
+      attestation = JSON.parse(claimBytes.toString("utf8"));
+    } catch {
+      attestation = undefined;
+    }
     const named = [...(byName.get(name)?.values() ?? [])];
-    const legacy = { name, fname, claimPath, state: "LEGACY", source: null };
+    const legacy = { name, fname, claimPath, sha256, state: "LEGACY", source: null };
     if (!named.length && legacyNames.has(fname)) {
       entries.push(legacy);
       continue;
-    }
-    let attestation;
-    try {
-      attestation = JSON.parse(readFileSync(claimPath, "utf8"));
-    } catch {
-      attestation = undefined;
     }
     const subject = attestation?.payload?.subjects?.[0];
     const claimDigest = subject?.digest?.value;
     if (claimDigest) claimDigests.set(name, claimDigest);
     const candidates = named.filter((rel) => isRival(rel, name));
     if (!claimDigest) {
-      entries.push({ name, fname, claimPath, attestation, state: "INVALID", source: null, candidates });
+      entries.push({ name, fname, claimPath, sha256, attestation, state: "INVALID", source: null, candidates });
       continue;
     }
     if (!named.length) {
-      const orphan = { name, fname, claimPath, attestation, state: "ORPHAN", source: null };
+      const orphan = { name, fname, claimPath, sha256, attestation, state: "ORPHAN", source: null };
       entries.push(isCurrentName(project, name, subject.uri) ? orphan : legacy);
       continue;
     }
@@ -241,7 +247,7 @@ export function collectStatus(project) {
     const possible = candidates.length ? candidates : named;
     const source = covered ?? (possible.length === 1 ? possible[0] : null);
     const state = covered ? "VALID" : source ? "STALE" : "AMBIGUOUS";
-    entries.push({ name, fname, claimPath, attestation, state, source, candidates });
+    entries.push({ name, fname, claimPath, sha256, attestation, state, source, candidates });
   }
 
   const sealed = new Set(entries.map((e) => e.source));
@@ -319,12 +325,24 @@ export function runStatus(args, deps = {}) {
 /**
  * innsigle verify --all — CI gate. Signature-verifies every VALID claim
  * against .innsigle/public/keys.json; exits nonzero if anything is not VALID
- * (STALE, ORPHAN, LEGACY, INVALID, bad signature, or UNSEALED content).
+ * (STALE, ORPHAN, LEGACY, INVALID, bad signature, or UNSEALED content). With
+ * --write-results it also records the outcome per claim file, keyed to that
+ * file's digest, in .innsigle/public/verified.json for the site templates; an
+ * earlier file is removed first, from the working directory up to the project
+ * root, so none is left when the config or the keys are missing or unreadable.
  * @returns {number} exit code
  */
 export function runVerifyAll(args, deps = {}) {
   const out = deps.out || ((s) => console.log(s));
   const err = deps.err || ((s) => console.error(s));
+  const writeResults = args.includes("--write-results");
+  if (writeResults) {
+    const repoRoot = findRepoRoot();
+    for (let dir = process.cwd(); ; dir = dirname(dir)) {
+      rmSync(join(dir, PATHS.verified), { force: true });
+      if (dir === repoRoot || dir === dirname(dir)) break;
+    }
+  }
   const project = loadProject();
   if (!project?.config) {
     err("INVALID: no .innsigle/config.json — run: innsigle init --onepassword");
@@ -350,6 +368,7 @@ export function runVerifyAll(args, deps = {}) {
   }
   let failures = 0;
   let reviewFailures = 0;
+  const results = {};
   for (const e of entries) {
     let state = e.state;
     const problem = e.attestation !== undefined && validateColophonPayload(e.attestation?.payload);
@@ -360,7 +379,16 @@ export function runVerifyAll(args, deps = {}) {
       const check = checkAttestation({ attestation: e.attestation, keysDoc, contentBytes });
       if (!check.ok) state = `INVALID(${check.reason})`;
     }
-    if (state !== "VALID") failures++;
+    const verified = state === "VALID";
+    if (!verified) failures++;
+    results[e.fname] = {
+      sha256: e.sha256,
+      verified,
+      reviews: verified
+        ? (e.review?.results ?? []).flatMap((r, i) =>
+            r.state !== "REVIEW-INVALID" || r.reason === "scope_not_full" ? [i] : [])
+        : [],
+    };
     let line = formatLine({ ...e, state });
     if (showReview && e.review) {
       line += ` ${reviewLabel(e)}`;
@@ -375,6 +403,9 @@ export function runVerifyAll(args, deps = {}) {
   for (const rel of unsealed) {
     failures++;
     out(`UNSEALED ${rel}`);
+  }
+  if (writeResults) {
+    writeJsonAtomic(join(project.repoRoot, PATHS.verified), { innsigle_verified: "1", claims: results });
   }
   if (failures) {
     err(`INVALID: ${failures} claim(s)/file(s) not VALID`);
