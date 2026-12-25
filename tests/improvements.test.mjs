@@ -11,7 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { b64url, generateEd25519, sha256Hex, signPayload } from "../src/crypto.mjs";
 import { checkTrustPath, loadRemoteVerifyInputs, verifyEndorsementAttestation } from "../src/verify-remote.mjs";
 import { checkAttestation } from "../src/status.mjs";
@@ -385,6 +386,7 @@ describe("online verification and ADR-003 Web of Trust", () => {
     // 2-hop transitive recognition
     const trust = await checkTrustPath({
       targetKeyId: leafK.keyId,
+      targetKeyUrl: "https://leaf.example/keys.json",
       pins: [rootK.keyId],
       maxDepth: 3,
       keysDocs: [rootDoc, midDoc, leafDoc],
@@ -397,6 +399,7 @@ describe("online verification and ADR-003 Web of Trust", () => {
     // Depth limit blocks 2-hop when maxDepth=1
     const shallow = await checkTrustPath({
       targetKeyId: leafK.keyId,
+      targetKeyUrl: "https://leaf.example/keys.json",
       pins: [rootK.keyId],
       maxDepth: 1,
       keysDocs: [rootDoc, midDoc, leafDoc],
@@ -436,6 +439,110 @@ describe("online verification and ADR-003 Web of Trust", () => {
     assert.equal(loaded.contentBytes.toString("utf8"), html);
     assert.equal(loaded.attestation.payload.issuer.key_id, leafK.keyId);
     assert.equal(loaded.keysDoc.issuer_id, "leaf");
+  });
+
+  it("trust path hops match key_id and key_url", async () => {
+    const [rootK, midK, leafK] = [generateEd25519(), generateEd25519(), generateEd25519()];
+    const urlOf = (id) => `https://${id}.example/keys.json`;
+    const endorse = (from, fromUrl, to, toUrl) => {
+      const payload = {
+        innsigle: "1",
+        type: "https://innsigle.dev/claim/key-endorsement/v1",
+        issued_at: "2026-01-01T00:00:00Z",
+        issuer: { id: "x", name: "X", key_id: from.keyId, key_url: fromUrl },
+        endorsement: { subject_key_id: to.keyId, subject_key_url: toUrl, level: "full", purpose: "seal-recognition" },
+      };
+      return { payload, signatures: [{ key_id: from.keyId, alg: "ed25519", sig: b64url(signPayload(payload, from.privateKeyPem)) }] };
+    };
+    const keysDocs = [{
+      keys: [rootK, midK, leafK].map((k) => ({ key_id: k.keyId, public_key: b64url(k.publicKeyRaw), revoked_at: null })),
+    }];
+    const check = (endorsements, targetKeyUrl = urlOf("leaf"), pin = rootK) =>
+      checkTrustPath({ targetKeyId: leafK.keyId, targetKeyUrl, pins: [pin.keyId], keysDocs, endorsements });
+
+    const rootToLeaf = endorse(rootK, urlOf("root"), leafK, urlOf("leaf"));
+    assert.equal((await check([rootToLeaf])).mode, "transitive");
+    assert.equal((await check([rootToLeaf], "https://LEAF.example:443/keys.json")).mode, "transitive");
+    for (const url of [urlOf("other"), "not a url", null]) {
+      assert.equal((await check([rootToLeaf], url)).recognized, false, String(url));
+    }
+
+    const rootToMid = endorse(rootK, urlOf("root"), midK, urlOf("mid"));
+    const midToLeaf = endorse(midK, urlOf("mid"), leafK, urlOf("leaf"));
+    const otherMidToLeaf = endorse(midK, urlOf("other"), leafK, urlOf("leaf"));
+    assert.equal((await check([rootToMid, midToLeaf])).recognized, true);
+    assert.equal((await check([rootToMid, otherMidToLeaf])).recognized, false);
+
+    const rootToOtherMid = endorse(rootK, urlOf("root"), midK, urlOf("other"));
+    const rootToOtherLeaf = endorse(rootK, urlOf("root"), leafK, urlOf("other"));
+    for (const pair of [[rootToOtherLeaf, rootToLeaf], [rootToLeaf, rootToOtherLeaf]]) {
+      assert.equal((await check(pair)).recognized, true);
+    }
+    for (const pair of [[rootToOtherMid, rootToMid], [rootToMid, rootToOtherMid]]) {
+      assert.deepEqual((await check([...pair, midToLeaf])).path, [rootK.keyId, midK.keyId, leafK.keyId]);
+    }
+
+    assert.equal((await check([], undefined, leafK)).mode, "direct");
+  });
+
+  it("verify <url> is VALID only for a claim over the fetched bytes, not for an embedded source seal", async () => {
+    const k = generateEd25519();
+    const routes = new Map();
+    const server = createServer((req, res) => {
+      const body = routes.get(req.url);
+      res.writeHead(body ? 200 : 404).end(body);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const sealFor = (bytes, uri) => {
+      const payload = {
+        innsigle: "1",
+        type: "https://innsigle.dev/claim/colophon/v1",
+        issued_at: "2026-01-01T00:00:00Z",
+        issuer: { id: "h", name: "H", key_id: k.keyId, key_url: `${base}/keys.json` },
+        subjects: [{ uri, digest: { alg: "sha256", value: sha256Hex(Buffer.from(bytes)) } }],
+        colophon: { schema_version: "1", composition: "human-authored", ingredients: [{ kind: "human", name: "Ada" }] },
+      };
+      return JSON.stringify({
+        payload,
+        signatures: [{ key_id: k.keyId, alg: "ed25519", sig: b64url(signPayload(payload, k.privateKeyPem)) }],
+      });
+    };
+    const verifyUrl = (url) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, [cli, "verify", url]);
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (d) => (stdout += d));
+        child.stderr.on("data", (d) => (stderr += d));
+        child.on("close", (status) => resolve({ status, stdout, stderr }));
+      });
+    try {
+      routes.set("/keys.json", JSON.stringify({
+        innsigle_issuer: "1",
+        keys: [{ key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), revoked_at: null }],
+      }));
+      const page = "<html><body>sealed page</body></html>";
+      routes.set("/sealed.html", page);
+      routes.set("/.well-known/innsigle/claims/sealed.attestation.json", sealFor(page, `${base}/sealed.html`));
+      routes.set(
+        "/quoted.html",
+        `<html><script type="application/innsigle+json">${sealFor("# source\n", "https://h.example/source.md")}</script></html>`,
+      );
+
+      let r = await verifyUrl(`${base}/sealed.html`);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^VALID$/m);
+
+      r = await verifyUrl(`${base}/quoted.html`);
+      assert.equal(r.status, 3, r.stderr + r.stdout);
+      assert.match(r.stderr, /INVALID: content_mismatch/);
+      assert.match(r.stderr, /covers the source file, not this HTML.*https:\/\/h\.example\/source\.md/);
+      assert.match(r.stderr, /--attestation/);
+      assert.doesNotMatch(r.stdout, /VALID/);
+    } finally {
+      server.close();
+    }
   });
 });
 
@@ -564,16 +671,12 @@ describe("colophon rendering, brand compliance, and social PNG marks", () => {
           },
         },
         signatures: [{ signed_at: "2026-10-01T00:00:00Z" }],
-        reviews: [
-          {
-            payload: {
-              issued_at: "2026-10-02T00:00:00Z",
-              subjects: [{ digest: { alg: "sha256", value: "a".repeat(64) } }],
-              review: { reviewer: { name: "Ada", key_id: "ed25519:0123456789abcdef0123456789abcdef" }, scope: "full" },
-            },
-          },
-        ],
       },
+      reviews: [
+        { state: "REVIEWED", issued_at: "2026-10-02T00:00:00Z", review: { reviewer: { name: "Ada" }, scope: "full" } },
+        { state: "REVIEW-STALE", issued_at: "2026-10-01T00:00:00Z", review: { reviewer: { name: "Bo" } } },
+        { state: "REVIEW-EXPIRED", issued_at: "2026-10-01T00:00:00Z", review: { reviewer: { name: "Cy" } } },
+      ],
       slug: "doc-md",
       assetBase: "/assets/marks",
       attHref: "/.well-known/innsigle/claims/doc-md.attestation.json",
@@ -581,7 +684,9 @@ describe("colophon rendering, brand compliance, and social PNG marks", () => {
     });
     assert.match(html, /Claude \(draft\)/);
     assert.match(html, /48% human input/);
-    assert.match(html, /reviewed by Ada/);
+    assert.match(html, />reviewed by Ada/);
+    assert.match(html, />stale review by Bo/);
+    assert.match(html, />expired review by Cy/);
     assert.match(html, /stemma\/1 — 12 units/);
   });
 

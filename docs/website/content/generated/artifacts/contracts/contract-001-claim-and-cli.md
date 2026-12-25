@@ -445,7 +445,7 @@ Binary name: `innsigle` (package may ship as such).
 | `innsigle status` | `[--reviews]` | As before; adds REVIEWED / UNREVIEWED / REVIEW-STALE / REVIEW-EXPIRED / REVIEW-INVALID(reason) per claim when `--reviews`, `--require-review`, a `review` config object, or any stored review is present |
 | `innsigle publish` | `[site-dir]` | MUST copy `.innsigle/public/` to `<site-dir>/.well-known/innsigle/` |
 | `innsigle keygen` | `--out-dir <dir>` | MUST write private key (permissions 0600 when FS supports) and public material; MUST NOT print private key |
-| `innsigle keys template` | `--issuer-id` `--issuer-name` `--public-key` `--key-id` | MUST emit issuer document skeleton (`innsigle_issuer` preferred; includes `endorsements: []`) |
+| `innsigle keys template` | `--issuer-id` `--issuer-name` `--public-key` `--key-id` | MUST emit issuer document skeleton (`innsigle_issuer` preferred; includes `endorsements: []`); MUST exit 4 and write nothing when `--key-id` is not the fingerprint of `--public-key` |
 | `innsigle claim build` | `--content <file>` `--uri <uri?>` `--colo <colo.json>` `--issuer-*` `--key-url` | MUST emit claim payload JSON; MUST reject non-absolute `key_url` (exit 5); MAY accept `--bill` as alias for `--colo`; MAY default issuer fields from `.innsigle/config.json` |
 | `innsigle sign` | `--claim <file>` `--key <private?>` | MUST emit attestation envelope; SHOULD refuse unsigned path if claim lacks absolute `key_url`; MAY load private key from `--key`, `--op-ref`, or `.innsigle/config.json` → 1Password (`op read`) |
 | `innsigle verify` | `<content>` **or** `--attestation` `--content` `--keys` | Short form MUST resolve attestation and keys from `.innsigle/` (or published well-known next to content) when possible |
