@@ -75,6 +75,9 @@
   text promising keys survive. It now refreshes editable metadata only
   (`issuer.name`, `issuer.key_url`); minting a replacement key is done with
   `innsigle keys rotate`.
+- **The `--pin` refusal names `--endorsements-dir`:** when the issuer is not
+  recognized, the message says how to supply endorsements, and the verify
+  documentation says where the CLI reads them from.
 
 - **Rotation, build enrollment, and refresh edge cases:** `config.json` and
   `keys.json` are replaced atomically on rotation and a failed rollback is

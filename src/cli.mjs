@@ -604,7 +604,9 @@ async function cmdVerify(args) {
       `trust=${trust.mode}${trust.path.length ? ` (${trust.path.join(" -> ")})` : ""}`,
     );
     if (!trust.recognized) {
-      console.error("INVALID: issuer key not recognized by --pin set");
+      console.error(
+        "INVALID: issuer key not recognized by --pin set (supply endorsements with --endorsements-dir <dir>)",
+      );
       process.exit(EXIT.badKey);
     }
   }

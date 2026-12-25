@@ -66,6 +66,20 @@ bounds apply to the CLI, not to the browser verifier.
 | Recognized | You pin that fingerprint, and/or follow key-endorsements (published statements naming another fingerprint). On this site the human key endorses the build key, so a generated-page seal can be recognized without pinning the CI key. |
 | Derived page | The HTML colophon quotes the **source** attestation. VALID is for those markdown bytes, not the rendered HTML. |
 
+A pin is only a fingerprint, so the CLI cannot look up what a pinned key has
+published. It reads endorsements listed in the issuer's own key file (for a
+`https://` verify) and those in the project's
+`.innsigle/public/endorsements/`. If the pinned key published its endorsement
+elsewhere, download that `*.attestation.json` file into a directory and pass it:
+
+```bash
+innsigle verify https://example.com/page.html --pin <key_id> --endorsements-dir ./endorsements
+```
+
+The CLI checks the endorsement against the endorser's public key. A `https://`
+verify fetches that key from the endorsement's signed `issuer.key_url`; a verify
+of local files needs it in the `--keys` file.
+
 `issuer.id` is a display slug and may collide. Prefer **fingerprints**.
 
 Issuer documents can live on any durable HTTPS URL (gist, Pages, free host). A

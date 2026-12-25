@@ -90,6 +90,11 @@ describe("innsigle CLI CONTRACT-001", () => {
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /VALID/);
 
+    const otherPin = "ed25519:0123456789abcdef0123456789abcdef";
+    r = run(["verify", "--attestation", attPath, "--content", content, "--keys", keysPath, "--pin", otherPin]);
+    assert.equal(r.status, 4, r.stderr);
+    assert.match(r.stderr, /--endorsements-dir/);
+
     writeFileSync(content, "<html><body>tampered</body></html>\n");
     r = run(["verify", "--attestation", attPath, "--content", content, "--keys", keysPath]);
     assert.equal(r.status, 3, r.stderr);
