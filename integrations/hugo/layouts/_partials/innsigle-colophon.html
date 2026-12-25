@@ -23,6 +23,9 @@
   Call it from wherever your theme ends a page. Produce claims with
   `innsigle seal --all`, and check the wiring with `innsigle doctor --hugo`.
 */ -}}
+{{- $results := dict }}
+{{- with resources.Get "innsigle/verified.json" }}{{ $results = (.Content | transform.Unmarshal).claims }}{{ end }}
+{{- partialCached "innsigle-results-check.html" $results }}
 {{- with .File }}
 {{- $rel := .Path }}
 {{- /* strings.Trim takes (input, cutset): the slug is the first argument */ -}}
@@ -59,12 +62,9 @@
 {{- $payload := $att.payload }}
 {{- $subject := index $payload.subjects 0 }}
 {{- $srcRes := resources.Get (printf "content-src/%s" $rel) }}
-{{- $results := dict }}
-{{- with resources.Get "innsigle/verified.json" }}{{ $results = .Content | transform.Unmarshal }}{{ end }}
-{{- $checked := index ($results.claims | default dict) (printf "%s.attestation.json" $slug) | default dict }}
+{{- $checked := index $results (printf "%s.attestation.json" $slug) | default dict }}
 {{- if ne $checked.sha256 (sha256 $raw) }}
-  {{- /* constant text: Hugo prints an identical warning once per build */ -}}
-  {{- warnf "innsigle: seal check results are missing or older than a claim, so seals are not shown; run `innsigle verify --all --write-results` before the site build" }}
+  {{- /* innsigle-results-check.html warns about this once per build */ -}}
 {{- else if not $srcRes }}
   {{- warnf "innsigle: %s has a claim but its source is unreadable — is the assets/content-src mount pointing at the content root? no seal rendered" $rel }}
 {{- else if ne $subject.digest.alg "sha256" }}
@@ -145,4 +145,13 @@
 </div>
 {{- end }}
 {{- end }}
+{{- end }}
+{{- define "partials/innsigle-results-check.html" }}
+  {{- $results := . }}
+  {{- range resources.Match "innsigle/claims/*.attestation.json" }}
+    {{- if ne (index $results (path.Base .Name) | default dict).sha256 (sha256 .Content) }}
+      {{- /* constant text: Hugo prints an identical warning once per build */ -}}
+      {{- warnf "innsigle: seal check results are missing or older than a claim, so seals are not shown; run `innsigle verify --all --write-results` before the site build" }}
+    {{- end }}
+  {{- end }}
 {{- end }}

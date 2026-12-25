@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import { attestationSlug, loadProject, PATHS, slugOpts } from "./config.mjs";
@@ -171,7 +171,7 @@ function sourceFromUri(repoRoot, uri, claimName, slugOf) {
  *
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
- *   attestation: object | null, state: string, source: string | null }>,
+ *   sha256?: string, attestation: object | null, state: string, source: string | null }>,
  *   unsealed: string[] }}
  */
 export function collectStatus(project) {
@@ -200,14 +200,17 @@ export function collectStatus(project) {
   for (const fname of fnames) {
     const name = fname.slice(0, -".attestation.json".length);
     const claimPath = join(claimsDir, fname);
+    let sha256;
     let attestation = null;
     try {
-      attestation = JSON.parse(readFileSync(claimPath, "utf8"));
+      const claimBytes = readFileSync(claimPath);
+      sha256 = sha256Hex(claimBytes);
+      attestation = JSON.parse(claimBytes.toString("utf8"));
     } catch {
       attestation = null;
     }
     if (!attestation?.payload?.subjects?.[0]?.digest?.value) {
-      entries.push({ name, fname, claimPath, attestation, state: "INVALID", source: null });
+      entries.push({ name, fname, claimPath, sha256, attestation, state: "INVALID", source: null });
       continue;
     }
     const uri = attestation.payload.subjects[0].uri;
@@ -228,7 +231,7 @@ export function collectStatus(project) {
       candidates = legacyCandidates.get(name);
     }
     if (!candidates.length) {
-      entries.push({ name, fname, claimPath, attestation, state: "ORPHAN", source: null });
+      entries.push({ name, fname, claimPath, sha256, attestation, state: "ORPHAN", source: null });
       continue;
     }
     const digestOf = (rel) => {
@@ -243,7 +246,7 @@ export function collectStatus(project) {
     const digestMatches = candidates.filter((rel) => digestOf(rel) === claimDigest);
     if (digestMatches.length) {
       entries.push({
-        name, fname, claimPath, attestation, state: "VALID", source: digestMatches[0],
+        name, fname, claimPath, sha256, attestation, state: "VALID", source: digestMatches[0],
       });
       continue;
     }
@@ -258,12 +261,12 @@ export function collectStatus(project) {
             : null;
     if (staleSource) {
       entries.push({
-        name, fname, claimPath, attestation, state: "STALE", source: staleSource,
+        name, fname, claimPath, sha256, attestation, state: "STALE", source: staleSource,
       });
       continue;
     }
     entries.push({
-      name, fname, claimPath, attestation, state: "AMBIGUOUS", source: null,
+      name, fname, claimPath, sha256, attestation, state: "AMBIGUOUS", source: null,
       candidates: [...candidates],
     });
   }
@@ -344,13 +347,16 @@ export function runStatus(args, deps = {}) {
  * against .innsigle/public/keys.json; exits nonzero if anything is not VALID
  * (STALE, ORPHAN, INVALID, bad signature, or UNSEALED content). With
  * --write-results it also records the outcome per claim file, keyed to that
- * file's digest, in .innsigle/public/verified.json for the site templates.
+ * file's digest, in .innsigle/public/verified.json for the site templates; an
+ * earlier file is removed first, so none is left when the keys are unreadable.
  * @returns {number} exit code
  */
 export function runVerifyAll(args, deps = {}) {
   const out = deps.out || ((s) => console.log(s));
   const err = deps.err || ((s) => console.error(s));
   const project = loadProject();
+  const writeResults = args.includes("--write-results");
+  if (project && writeResults) rmSync(join(project.repoRoot, PATHS.verified), { force: true });
   if (!project?.config) {
     err("INVALID: no .innsigle/config.json — run: innsigle init --onepassword");
     return 1;
@@ -386,10 +392,11 @@ export function runVerifyAll(args, deps = {}) {
     const verified = state === "VALID";
     if (!verified) failures++;
     results[e.fname] = {
-      sha256: sha256Hex(readFileSync(e.claimPath)),
+      sha256: e.sha256,
       verified,
       reviews: verified
-        ? (e.review?.results ?? []).flatMap((r, i) => (r.state === "REVIEW-INVALID" ? [] : [i]))
+        ? (e.review?.results ?? []).flatMap((r, i) =>
+            r.state !== "REVIEW-INVALID" || r.reason === "scope_not_full" ? [i] : [])
         : [],
     };
     let line = e.source ? `${state} ${e.source} (${e.fname})` : `${state} - (${e.fname})`;
@@ -407,7 +414,7 @@ export function runVerifyAll(args, deps = {}) {
     failures++;
     out(`UNSEALED ${rel}`);
   }
-  if (args.includes("--write-results")) {
+  if (writeResults) {
     writeJsonAtomic(join(project.repoRoot, PATHS.verified), { innsigle_verified: "1", claims: results });
   }
   if (failures) {

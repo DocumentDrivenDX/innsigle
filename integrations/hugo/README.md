@@ -21,8 +21,9 @@ Hugo cannot check a signature, so the verify step does it and writes
 stops showing seals.** The build then prints one warning that names the command
 and does not fail. An entry counts only for the claim file as it was when
 checked, so run the step again after sealing or reviewing. It exits nonzero when
-any claim is not VALID and writes the file either way. The file is a build
-product: do not commit it.
+any claim is not VALID and still writes the file. When the issuer keys
+cannot be read, it leaves no results file. The file is a build product: do not
+commit it.
 
 `--hugo` copies the partials and CSS into your site, creates `static/` if it
 is missing, writes a theme adapter where your theme expects one, and appends
