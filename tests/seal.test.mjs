@@ -203,6 +203,47 @@ describe("one claim file per document", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("--stale reports a clash between the candidate sources of an ambiguous legacy claim", () => {
+    const { repo, env, attPath } = setupReviewed("clash-ambiguous");
+    const legacy = join(dirname(attPath), "b.attestation.json");
+    const att = JSON.parse(readFileSync(attPath, "utf8"));
+    delete att.payload.subjects[0].uri;
+    rmSync(attPath);
+    writeFileSync(legacy, JSON.stringify(att));
+    mkdirSync(join(repo, "docs-a"));
+    writeFileSync(join(repo, "docs-a/b.md"), "# sibling\n");
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    const r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /warn: skipping AMBIGUOUS claim b\.attestation\.json/);
+    assert.match(r.stderr, /INVALID: docs-a\/b\.md: .*docs\/a\/b\.md/);
+    assert.equal(readFileSync(legacy, "utf8"), JSON.stringify(att));
+    assert.equal(existsSync(attPath), false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("--stale keeps the reviews of a legacy-named claim and of the claim it moves onto", () => {
+    const { repo, env, attPath, before } = setupReviewed("legacy-reviews");
+    const legacy = join(dirname(attPath), "b.attestation.json");
+    const att = JSON.parse(before);
+    const other = { ...att.reviews[0], note: "other" };
+    for (const [canonical, expected] of [
+      [null, att.reviews],
+      [[...att.reviews, other], [...att.reviews, other]],
+      [[other], [other, ...att.reviews]],
+    ]) {
+      writeFileSync(legacy, before);
+      if (canonical) writeFileSync(attPath, JSON.stringify({ ...att, reviews: canonical }));
+      else rmSync(attPath);
+      writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+      const r = run(["seal", "--stale"], { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(existsSync(legacy), false);
+      assert.deepEqual(JSON.parse(readFileSync(attPath, "utf8")).reviews, expected);
+    }
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it("resealing an edited document keeps its reviews", () => {
     const { repo, env, attPath, before } = setupReviewed("keep-reviews");
     writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");

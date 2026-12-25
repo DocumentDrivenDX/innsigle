@@ -43,7 +43,7 @@ const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
  * content digest (when `contentHash` is given), fingerprint and signature.
  */
 async function checkSigned({ payload, sigBlock, keysDoc, contentHash }) {
-  if (sigBlock.alg && sigBlock.alg !== "ed25519") {
+  if (sigBlock.alg !== undefined && sigBlock.alg !== "ed25519") {
     return { ok: false, reason: `unsupported_alg: ${sigBlock.alg}` };
   }
   if (payload.issuer?.key_id && sigBlock.key_id !== payload.issuer.key_id) {

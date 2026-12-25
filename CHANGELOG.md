@@ -47,6 +47,8 @@
   when two documents map to the same claim file name, and `seal --stale` reports
   the clash and leaves that claim as it is. Rename one of them or configure
   `attestation_key.frontmatter`. Claim file names do not change.
+  When `seal --stale` moves a legacy-named claim to its current name, the
+  document's reviews move with it.
 - **The browser verifier checks each review:** a reviewer is named, with the
   state reviewed, stale or expired, only when the review's own signature, key
   and human role verify. Other entries are shown as a count.

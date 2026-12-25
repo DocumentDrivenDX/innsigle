@@ -177,7 +177,9 @@ describe("browser verifier: reviews", () => {
       subjects: [{ digest }],
       review: { schema_version: "1", reviewer: { name: "Ada", key_id: human.keyId } },
     });
+    const withAlg = (alg) => ({ ...good, signatures: [{ ...good.signatures[0], alg }] });
     const bad = [
+      ...["", null, 0, false, "rsa", ["ed25519"]].map(withAlg),
       { payload: good.payload },
       badSignature,
       wrongType,
@@ -187,9 +189,9 @@ describe("browser verifier: reviews", () => {
       null,
       "review",
     ];
-    const res = await check([...bad, good]);
+    const res = await check([...bad, good, withAlg(undefined)]);
     assert.equal(res.ok, true, res.reason);
-    assert.deepEqual(res.reviews, [{ state: "reviewed", name: "Ada" }]);
+    assert.deepEqual(res.reviews, Array(2).fill({ state: "reviewed", name: "Ada" }));
     assert.equal(res.unverifiedReviews, bad.length);
     assert.equal((await check({ not: "a list" })).ok, true);
   });

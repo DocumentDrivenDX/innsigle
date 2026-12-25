@@ -354,8 +354,10 @@ function runSealStale(args, deps) {
           " and none matches the claim digest — not resealing, not deleting",
       );
     }
-    const rel = e.source || bySlug.get(e.name)?.find((r) => inContentGlobs(project, r));
-    const clash = rel && slugClash(project, join(project.repoRoot, rel), rel, bySlug);
+    const sources = e.source
+      ? [e.source]
+      : (e.candidates || bySlug.get(e.name) || []).filter((r) => inContentGlobs(project, r));
+    const clash = sources.map((r) => slugClash(project, join(project.repoRoot, r), r, bySlug)).find(Boolean);
     if (clash) {
       err(`INVALID: ${clash}`);
       failures++;
@@ -404,7 +406,7 @@ function runSealStale(args, deps) {
       colophon: old.colophon,
       nowIso,
     });
-    const attestation = signAttestation(claim, material.pem, nowIso);
+    const attestation = carryOver(e.attestation, signAttestation(claim, material.pem, nowIso));
     const res = writeVerified({ outPath, attestation, project, contentBytes });
     if (!res.ok) {
       err(`INVALID: reseal self-verify failed for ${e.source} (${res.reason})`);
