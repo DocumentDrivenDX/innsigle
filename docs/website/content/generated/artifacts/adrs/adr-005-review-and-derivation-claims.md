@@ -207,7 +207,7 @@ detect renames.
 **Chosen: (a), opt-in** — `attestation_key: { "frontmatter": "ddx.id" }` in
 config. The key becomes `id-<id>`; ids must match `[a-z0-9][a-z0-9._-]*`
 (lowercase, so the mapping is injective and safe on case-insensitive disks) and
-be unique among `content_globs`. `seal` fails (exit 5) on a missing, malformed
+be unique among the rivals that CONTRACT-001 defines. `seal` fails (exit 5) on a missing, malformed
 or duplicate id rather than silently falling back to the path.
 
 Why not (b): digest-based rename detection works only if the bytes did not

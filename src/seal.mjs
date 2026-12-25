@@ -21,12 +21,13 @@ import {
   guessContentUri,
   legacyAttestationName,
   loadProject,
+  realpathish,
   slugOpts,
   validateConfig,
 } from "./config.mjs";
 import { COLOPHON_TYPE } from "./colophon-claim.mjs";
 import { proposeColo, syncProvenance, validateHumanInput } from "./provenance/index.mjs";
-import { checkColophonAttestation, collectStatus, filesMatchingGlobs } from "./status.mjs";
+import { checkColophonAttestation, collectStatus, filesMatchingGlobs, formatLine } from "./status.mjs";
 import { carryOver, confirmTTY } from "./review.mjs";
 import { attachEvidence, evidenceLines } from "./evidence.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
@@ -201,7 +202,7 @@ function signAttestation(claim, privateKeyPem, nowIso) {
  * valid, unique id — otherwise the seal would silently fall back to the path
  * key and orphan on the next rename. Returns a problem string or null.
  */
-function docIdProblem(project, abs, rel) {
+function docIdProblem(project, abs, rel, rivalsOf) {
   const keyPath = project.config?.attestation_key?.frontmatter;
   if (!keyPath) return null;
   const id = docIdOf(abs, keyPath);
@@ -209,14 +210,36 @@ function docIdProblem(project, abs, rel) {
   if (!DOC_ID_PATTERN.test(id)) {
     return `${rel}: ${keyPath} ${JSON.stringify(id)} must match ${DOC_ID_PATTERN} (lowercase, [a-z0-9._-])`;
   }
-  const globs = project.config.content_globs;
-  if (Array.isArray(globs) && globs.length) {
-    const clash = filesMatchingGlobs(project.repoRoot, globs).filter(
-      (r) => r !== rel && docIdOf(join(project.repoRoot, r), keyPath) === id,
-    );
-    if (clash.length) return `${rel}: ${keyPath} ${JSON.stringify(id)} is also used by ${clash.join(", ")}`;
-  }
-  return null;
+  const clash = rivalsOf(abs).filter((r) => docIdOf(join(project.repoRoot, r), keyPath) === id);
+  return clash.length ? `${rel}: ${keyPath} ${JSON.stringify(id)} is also used by ${clash.join(", ")}` : null;
+}
+
+function sharedNameMessage(fname, documents) {
+  return (
+    `${documents.join(" and ")} have the same claim name ${fname} — ` +
+    "rename one, or give each its own id (attestation_key.frontmatter)"
+  );
+}
+
+/**
+ * Two documents with one claim name would overwrite each other's claim and
+ * reviews. Returns a problem string or null.
+ */
+function sharedNameProblem(project, abs, rel, rivalsOf) {
+  const rivals = rivalsOf(abs);
+  if (!rivals.length) return null;
+  const fname = basename(defaultAttestationPath(project.repoRoot, abs, slugOpts(project)));
+  return sharedNameMessage(fname, [rel, ...rivals]);
+}
+
+/** A file in the claims folder belongs to the document with that current name. */
+function destinationProblem(outPath, ownPath) {
+  if (basename(outPath) === basename(ownPath)) return null;
+  return `--out ${outPath}: in ${PATHS.claims_dir}/ this document's claim must be named ${basename(ownPath)}`;
+}
+
+function reportLegacy(entries, log) {
+  for (const e of entries) if (e.state === "LEGACY") log(formatLine(e));
 }
 
 function loadKeysDoc(project) {
@@ -304,17 +327,16 @@ function runSealStale(args, deps) {
   if (!issuer) return 5;
 
   const { entries } = collectStatus(project);
-  // AMBIGUOUS claims (colliding slug/legacy keys, no digest match) are never
-  // resealed: signing would risk asserting the wrong file's provenance and
-  // deleting the correct claim (F1). Skip with a warning; resolve manually.
+  reportLegacy(entries, log);
+  const clashes = entries.filter((e) => e.candidates?.length > 1);
+  if (clashes.length) {
+    for (const e of clashes) err(`INVALID: ${sharedNameMessage(e.fname, e.candidates)}`);
+    err("INVALID: nothing resealed");
+    return 2;
+  }
   for (const e of entries) {
     if (e.state !== "AMBIGUOUS") continue;
-    const cands = (e.candidates || []).join(", ");
-    log(
-      `warn: skipping AMBIGUOUS claim ${e.fname}: multiple candidate sources` +
-        (cands ? ` (${cands})` : "") +
-        " and none matches the claim digest — not resealing, not deleting",
-    );
+    log(`skip (several files outside content_globs have this claim name and it covers none of them): ${e.fname}`);
   }
   const stale = entries.filter((e) => e.state === "STALE");
   if (!stale.length) {
@@ -349,18 +371,14 @@ function runSealStale(args, deps) {
       nowIso,
     });
     const attestation = signAttestation(claim, material.pem, nowIso);
-    const outPath = defaultAttestationPath(project.repoRoot, srcAbs, slugOpts(project));
-    const res = writeVerified({ outPath, attestation, project, contentBytes });
+    const res = writeVerified({ outPath: e.claimPath, attestation, project, contentBytes });
     if (!res.ok) {
       err(`INVALID: reseal self-verify failed for ${e.source} (${res.reason})`);
       failures++;
       continue;
     }
-    if (outPath !== e.claimPath && existsSync(e.claimPath)) {
-      unlinkSync(e.claimPath); // migrate legacy-named claim to canonical slug
-    }
     log(`ok: resealed ${e.source}`);
-    log(`attestation=${outPath}`);
+    log(`attestation=${e.claimPath}`);
   }
   return failures ? 2 : 0;
 }
@@ -398,9 +416,20 @@ function runSealAll(args, deps) {
   }
 
   const files = filesMatchingGlobs(project.repoRoot, globs);
+  const { entries, rivalsOf } = collectStatus(project);
+  reportLegacy(entries, log);
   if (!files.length) {
     err("INVALID: content_globs matched no files");
     return 5;
+  }
+
+  for (const rel of files) {
+    const abs = join(project.repoRoot, rel);
+    const problem = docIdProblem(project, abs, rel, rivalsOf) || sharedNameProblem(project, abs, rel, rivalsOf);
+    if (problem) {
+      err(`INVALID: ${problem}`);
+      return 5;
+    }
   }
 
   const roleFilter = arg(args, "--role"); // human | build | undefined (both)
@@ -453,11 +482,6 @@ function runSealAll(args, deps) {
     const abs = join(project.repoRoot, rel);
     const contentBytes = readFileSync(abs);
     const digestHex = sha256Hex(contentBytes);
-    const idProblem = docIdProblem(project, abs, rel);
-    if (idProblem) {
-      err(`INVALID: ${idProblem}`);
-      return 5;
-    }
     const outPath = defaultAttestationPath(project.repoRoot, abs, slugOpts(project));
     const sidecarPath = join(dirname(abs), "colo.json");
     let sidecarColo = null;
@@ -612,9 +636,8 @@ function runSealAll(args, deps) {
     sealed++;
   }
 
-  const { entries } = collectStatus(project);
   let removed = 0;
-  for (const e of entries) {
+  for (const e of collectStatus(project).entries) {
     if (e.state !== "ORPHAN") continue;
     try {
       unlinkSync(e.claimPath);
@@ -712,6 +735,23 @@ export function runSeal(args, deps) {
   const issuer = issuerFromProject(project, err);
   if (!issuer) return 5;
 
+  const contentAbs = resolve(contentPath);
+  const contentRel = relative(project.repoRoot, contentAbs).split("\\").join("/");
+  const { entries, rivalsOf } = collectStatus(project);
+  reportLegacy(entries, log);
+  const ownPath = defaultAttestationPath(project.repoRoot, contentAbs, slugOpts(project));
+  const outPath = arg(args, "--out") || ownPath;
+  const inClaims = realpathish(dirname(resolve(outPath))) === realpathish(project.claimsDir);
+  const problem =
+    docIdProblem(project, contentAbs, contentRel, rivalsOf) ||
+    (inClaims &&
+      (destinationProblem(outPath, ownPath) ||
+        sharedNameProblem(project, contentAbs, contentRel, rivalsOf)));
+  if (problem) {
+    err(`INVALID: ${problem}`);
+    return 5;
+  }
+
   const auto = args.includes("--auto");
   let colophon;
   let autoSync = null;
@@ -782,16 +822,8 @@ export function runSeal(args, deps) {
   const uri =
     arg(args, "--uri") || guessContentUri(project.config, project.repoRoot, contentPath);
 
-  const idProblem = docIdProblem(project, resolve(contentPath), relative(project.repoRoot, resolve(contentPath)).split("\\").join("/"));
-  if (idProblem) {
-    err(`INVALID: ${idProblem}`);
-    return 5;
-  }
   const contentBytes = readFileSync(contentPath);
   const digestHex = sha256Hex(contentBytes);
-  const outPath =
-    arg(args, "--out") ||
-    defaultAttestationPath(project.repoRoot, contentPath, slugOpts(project));
   const evidencePath = arg(args, "--evidence");
   if (args.includes("--evidence") && !evidencePath) {
     err("INVALID: --evidence needs a ledger file");
@@ -890,7 +922,8 @@ export function runSeal(args, deps) {
  * Prefers paths next to the content file, then .innsigle/ for the project that
  * owns that file (walk up from content), then cwd project.
  * Attestation lookup tries the canonical slug name first (PLAN-001 A1), then
- * the legacy basename-minus-extension name so existing sites keep verifying.
+ * the legacy basename-minus-extension name. Verify only reads, and still
+ * checks digest and signature.
  * @param {string[]} args
  */
 export function resolveVerifyPaths(args) {

@@ -2,10 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -16,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { sha256Hex } from "../src/crypto.mjs";
 import { REVIEW_TYPE } from "../src/review.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -133,29 +132,82 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("seal --stale migrates a legacy-named claim to the canonical slug", () => {
+  it("a legacy-named file is reported as LEGACY and left alone by every seal command", () => {
     const { repo, env } = setupRepo("legacy");
+    const cfgPath = join(repo, ".innsigle/config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, content_globs: ["*.html"] }));
     writeFileSync(join(repo, "x.html"), "<html>x</html>\n");
     seal(repo, env, "x.html");
     const claims = join(repo, ".innsigle/public/claims");
-    renameSync(
-      join(claims, "x-html.attestation.json"),
-      join(claims, "x.attestation.json"),
-    );
+    const legacy = join(claims, "x.attestation.json");
+    renameSync(join(claims, "x-html.attestation.json"), legacy);
+    const before = readFileSync(legacy, "utf8");
+    const line = /LEGACY - \(x\.attestation\.json\): rename it .* or seal the document again and delete this file$/m;
 
-    // legacy name still resolves to its source
     let r = run(["status"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr + r.stdout);
-    assert.match(r.stdout, /^VALID x\.html \(x\.attestation\.json\)$/m);
+    assert.match(r.stdout, line);
+    assert.match(r.stdout, /^UNSEALED x\.html$/m);
+    assert.match(r.stdout, /legacy=1/);
+    r = run(["doctor"], { cwd: repo, env });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, line);
 
-    // drift → stale under the legacy name; reseal writes canonical + drops legacy
     writeFileSync(join(repo, "x.html"), "<html>x2</html>\n");
-    r = run(["seal", "--stale"], { cwd: repo, env });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /ok: resealed x\.html/);
-    assert.ok(existsSync(join(claims, "x-html.attestation.json")));
-    assert.equal(existsSync(join(claims, "x.attestation.json")), false);
+    for (const [args, status] of [[["--stale"], 0], [["x.html", "--out", legacy], 5], [["x.html"], 0], [["--all"], 0]]) {
+      r = run(["seal", ...args], { cwd: repo, env });
+      assert.equal(r.status, status, r.stderr);
+      assert.match(r.stderr, line);
+      assert.equal(readFileSync(legacy, "utf8"), before);
+    }
 
+    r = run(["verify", "--all", "--write-results"], { cwd: repo, env });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /^VALID x\.html \(x-html\.attestation\.json\)$/m);
+    assert.match(r.stdout, line);
+    const { claims: results } = JSON.parse(readFileSync(join(repo, ".innsigle/public/verified.json"), "utf8"));
+    assert.deepEqual(results["x.attestation.json"], { sha256: sha256Hex(before), verified: false, reviews: [] });
+
+    mkdirSync(join(repo, "public"));
+    const kept = [
+      ["foo-html", "foo-html.html", "https://status.example/foo-html.html"],
+      ["foo-md", "foo-md.md", "https://example.org/foo.md"],
+      ["about-us", "about-us.md", "https://status.example/about/"],
+      ["id-guide", "id-guide.md", "https://status.example/guide/"],
+      ["LICENSE", "public/LICENSE", "https://status.example/LICENSE"],
+    ].map(([base, source, uri]) => {
+      const file = join(repo, source);
+      writeFileSync(file, `${base}\n`);
+      r = run(["seal", file, "--kind", "human-authored", "--uri", uri], { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr);
+      const path = join(claims, `${base}.attestation.json`);
+      renameSync(join(claims, `${source.replace(/\W/g, "-")}.attestation.json`), path);
+      unlinkSync(file);
+      return { base, path, bytes: readFileSync(path, "utf8") };
+    });
+
+    renameSync(join(repo, "x.html"), join(repo, "x.txt"));
+    r = run(["seal", "--all"], { cwd: repo, env });
+    assert.match(r.stderr, line, "reported although content_globs match no files");
+
+    unlinkSync(join(repo, "x.txt"));
+    writeFileSync(join(repo, "y.md"), "---\nid: y\n---\n\ny\n");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({ ...cfg, content_globs: ["*.md"], attestation_key: { frontmatter: "id" } }),
+    );
+    r = run(["seal", "--all"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, line);
+    assert.match(r.stderr, /removed orphan claim: x-html\.attestation\.json/);
+    assert.equal(readFileSync(legacy, "utf8"), before);
+    for (const { base, path, bytes } of kept) {
+      assert.match(r.stderr, new RegExp(`^LEGACY - \\(${base}\\.attestation\\.json\\)`, "m"));
+      assert.equal(readFileSync(path, "utf8"), bytes);
+      unlinkSync(path);
+    }
+    unlinkSync(legacy);
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr + r.stdout);
 
@@ -222,81 +274,6 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.equal(r.status, 1, r.stderr + r.stdout);
     assert.match(r.stdout, /^INVALID\(schema: payload .*\) - \(m-html/m);
-    rmSync(repo, { recursive: true, force: true });
-  });
-});
-
-describe("claim→source inversion safety (F1)", () => {
-  /** Repo with a uri-less legacy claim over blog/post.md plus a colliding
-   *  assets/post.txt that sorts alphabetically first. */
-  function setupCollision(name) {
-    const { repo, env } = setupRepo(name);
-    mkdirSync(join(repo, "blog"), { recursive: true });
-    mkdirSync(join(repo, "assets"), { recursive: true });
-    writeFileSync(join(repo, "blog/post.md"), "# the real post\n");
-    writeFileSync(join(repo, "assets/post.txt"), "unrelated bytes that sort first\n");
-    seal(repo, env, "blog/post.md");
-    const claims = join(repo, ".innsigle/public/claims");
-    renameSync(
-      join(claims, "blog-post-md.attestation.json"),
-      join(claims, "post.attestation.json"),
-    );
-    // uri-less legacy claim: buildClaim can produce these, and the legacy
-    // fallback exists to support them
-    const attPath = join(claims, "post.attestation.json");
-    const att = JSON.parse(readFileSync(attPath, "utf8"));
-    delete att.payload.subjects[0].uri;
-    writeFileSync(attPath, JSON.stringify(att, null, 2) + "\n");
-    return { repo, env, claims, attPath };
-  }
-
-  it("digest disambiguates colliding legacy names; --stale never touches the wrong file", () => {
-    const { repo, env, claims, attPath } = setupCollision("f1valid");
-
-    // resolves to blog/post.md by digest, never to the first-sorted collider
-    let r = run(["status"], { cwd: repo, env });
-    assert.equal(r.status, 0, r.stderr + r.stdout);
-    assert.match(r.stdout, /^VALID blog\/post\.md \(post\.attestation\.json\)$/m);
-    assert.doesNotMatch(r.stdout, /assets\/post\.txt/);
-
-    // nothing stale → seal --stale must not sign or delete anything
-    r = run(["seal", "--stale"], { cwd: repo, env });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /up to date: no stale claims/);
-    assert.ok(existsSync(attPath), "original claim survives");
-    assert.equal(existsSync(join(claims, "assets-post-txt.attestation.json")), false);
-    rmSync(repo, { recursive: true, force: true });
-  });
-
-  it("colliding candidates with no digest match → AMBIGUOUS; verify fails, --stale skips", () => {
-    const { repo, env, claims, attPath } = setupCollision("f1ambig");
-    writeFileSync(join(repo, "blog/post.md"), "# drifted content\n");
-
-    let r = run(["status"], { cwd: repo, env });
-    assert.equal(r.status, 0, r.stderr + r.stdout);
-    assert.match(r.stdout, /^AMBIGUOUS - \(post\.attestation\.json\)$/m);
-    assert.match(r.stdout, /ambiguous=1/);
-    // never resolved by guess to either candidate
-    assert.doesNotMatch(r.stdout, /STALE (assets|blog)\//);
-
-    // CI gate treats AMBIGUOUS as failure
-    r = run(["verify", "--all"], { cwd: repo, env });
-    assert.notEqual(r.status, 0, r.stderr + r.stdout);
-    assert.match(r.stdout, /AMBIGUOUS/);
-
-    // seal --stale skips it with a warning: never signs wrong bytes, never
-    // deletes the claim (the verifier's F1 end-to-end scenario)
-    r = run(["seal", "--stale"], { cwd: repo, env });
-    assert.equal(r.status, 0, r.stderr + r.stdout);
-    assert.match(r.stderr, /warn: skipping AMBIGUOUS claim post\.attestation\.json/);
-    assert.match(r.stderr, /up to date: no stale claims/);
-    assert.doesNotMatch(r.stderr, /ok: resealed/);
-    assert.ok(existsSync(attPath), "original claim survives");
-    assert.deepEqual(
-      readdirSync(claims).sort(),
-      ["post.attestation.json"],
-      "no attestation signed for either candidate",
-    );
     rmSync(repo, { recursive: true, force: true });
   });
 });

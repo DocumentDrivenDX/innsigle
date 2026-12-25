@@ -303,8 +303,24 @@ without affecting the digest.
 Default attestation filename key is the project-relative path slug. With
 `attestation_key: {"frontmatter": "<dotted.path>"}` in `.innsigle/config.json`
 the key is `id-<id>` where `<id>` is the front-matter value, which MUST match
-`^[a-z0-9][a-z0-9._-]{0,127}$` and be unique among `content_globs`; `seal` MUST
+`^[a-z0-9][a-z0-9._-]{0,127}$` and be unique among its rivals (below); `seal` MUST
 fail (exit 5) on a missing, malformed or duplicate id.
+
+A claim belongs to the document whose current name it has, and to no other. A
+file under the earlier basename-only name (`index.attestation.json`) is not a
+claim for `status`, `verify --all`, `doctor` and `seal`: they MUST report it as
+LEGACY, `verify --all` MUST fail on it, and `seal` MUST NOT reseal, move or
+delete it. `verify <file>` and `verify <url>` MAY still look it up. A claim that
+matches no document is ORPHAN, which `seal --all` removes, only when its signed
+`uri` is the default uri of a document with a file extension and that claim
+name. Otherwise, including every `id-<id>` name, it is LEGACY too.
+
+Documents with the same current name are rivals when they match `content_globs`
+(any file when none are configured) or the stored claim covers their bytes.
+`seal`, `seal --all` (exit 5) and `seal --stale` (exit 2) MUST name the rivals and
+fail before using a key or writing a file. `seal --out` outside `.innsigle/public/claims/` is
+exempt unless the rivals share a document id; inside that folder it MUST fail
+(exit 5) for any name but the document's current name.
 
 ### Issuer document (at `key_url`)
 

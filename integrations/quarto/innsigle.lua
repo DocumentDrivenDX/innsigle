@@ -17,8 +17,7 @@ Claim filenames follow the canonical slug contract shared with
 every run of non-alphanumeric characters collapsed to "-", plus
 ".attestation.json" (posts/hello/index.qmd →
 posts-hello-index-qmd.attestation.json). The slug-named claim is checked
-first; the remaining *.attestation.json files are scanned as a fallback so
-legacy basename-named attestations keep working.
+first; the remaining *.attestation.json files are matched by subject URI.
 
 The attestation link points at /.well-known/innsigle/claims/<file>, which
 the publish-innsigle post-render script copies into every rendered site.
@@ -392,7 +391,7 @@ function Pandoc(doc)
     end
   end
 
-  -- Stable id first, then canonical path slug (PLAN-001 A1), then legacy fallback.
+  -- Stable id first, then canonical path slug (PLAN-001 A1), then the other claims.
   local slug = attestation_slug(rel)
   local ordered = {}
   local id_present = false

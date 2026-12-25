@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -276,6 +277,8 @@ describe("innsigle seal --all + publish (Helix pattern)", () => {
     writeFileSync(join(repo, "content/gone.md"), "---\ntitle: G\n---\n# G\n");
     let r = run(["seal", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr);
+    const legacy = join(repo, ".innsigle/public/claims/gone.attestation.json");
+    copyFileSync(join(repo, ".innsigle/public/claims/gone-md.attestation.json"), legacy);
     rmSync(join(repo, "content/gone.md"));
     r = run(["seal", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr);
@@ -284,6 +287,7 @@ describe("innsigle seal --all + publish (Helix pattern)", () => {
       existsSync(join(repo, ".innsigle/public/claims/gone-md.attestation.json")),
       false,
     );
+    assert.ok(existsSync(legacy), "the legacy name of gone.md is kept");
     rmSync(repo, { recursive: true, force: true });
   });
 

@@ -32,8 +32,28 @@
   Eleventy/VitePress integration templates; and 256px PNG social mark assets
   (`docs/sample/assets/marks/innsigle-*.png`).
 
+### Changed
+
+- **A claim belongs to the document whose current name it has.** A file with the
+  earlier basename-only name (`index.attestation.json`) is reported as LEGACY by
+  `status`, `doctor` and `seal`, and `verify --all` now fails on it. Rename it to
+  the current name of its document, or seal the document again and delete the
+  file. `seal --stale` no longer migrates it, and no seal command changes or
+  deletes it. `verify <file>` and `verify <url>` still accept it. `seal --all`
+  removes a claim without a document only when its signed `uri` is the default
+  uri of a document with a file extension and that claim name. Otherwise,
+  including every `id-<id>` name, the claim is kept and reported as LEGACY.
+  `seal --out` into `.innsigle/public/claims/` accepts only the document's
+  current name.
+
 ### Fixed
 
+- **Two documents with one claim name are refused:** `docs/a/b.md` and
+  `docs/a-b.md` share the name `docs-a-b-md`. `seal` and `seal --all` now name
+  both and exit 5, and `seal --stale` exits 2, before using a key or writing a
+  file. Rename one, or configure `attestation_key.frontmatter`. With document
+  ids configured, an unchanged copy of a sealed document outside `content_globs`
+  counts too: remove the copy before sealing.
 - **Hugo and Quarto show a seal or a review only when its signature was
   checked:** run `innsigle verify --all --write-results` before every site
   build. It writes `.innsigle/public/verified.json`, and the templates show only

@@ -74,7 +74,7 @@ Common (uses .innsigle/ + local key or 1Password + optional ~/.config/innsigle/c
   innsigle verify --all --require-review     # CI gate: every claim needs a valid human review (exit 6)
   innsigle status --reviews            # add REVIEWED | UNREVIEWED | REVIEW-STALE | REVIEW-EXPIRED
   innsigle publish [site-dir]          # copy .innsigle/public → site/.well-known/innsigle
-  innsigle status                      # VALID | STALE | ORPHAN | UNSEALED per claim
+  innsigle status                      # VALID | STALE | ORPHAN | AMBIGUOUS | LEGACY | UNSEALED per claim
   innsigle verify <content-file|https://…> [--pin <key_id>]… [--provenance <l2.json>] [--evidence <ledger.json>]
   innsigle keys add|rotate|revoke|card …     # key lifecycle and social issuer card
   innsigle init (--local | --onepassword) --hugo   # also scaffold the Hugo integration

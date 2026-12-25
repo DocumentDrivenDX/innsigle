@@ -119,6 +119,95 @@ describe("seal canonical attestation naming (PLAN-001 A1)", () => {
   });
 });
 
+describe("documents with the same current claim name", () => {
+  it("are refused, both named, before a key is read or a file is written", () => {
+    const { repo, env, opLog } = setupRepo("clash");
+    const cfgPath = join(repo, ".innsigle/config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, content_globs: ["docs/**/*.md"] }));
+    mkdirSync(join(repo, "docs/a"), { recursive: true });
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested\n");
+    writeFileSync(join(repo, "docs/0.md"), "# sorts first\n");
+    let r;
+    for (const file of ["docs/a/b.md", "docs/0.md"]) {
+      r = run(["seal", file], { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr);
+    }
+    writeFileSync(join(repo, "docs/0.md"), "# sorts first, stale\n");
+    const claims = join(repo, ".innsigle/public/claims");
+    const attPath = join(claims, "docs-a-b-md.attestation.json");
+    const stalePath = join(claims, "docs-0-md.attestation.json");
+    const staleBefore = readFileSync(stalePath, "utf8");
+    let before = readFileSync(attPath, "utf8");
+    const listing = readdirSync(claims);
+    writeFileSync(join(repo, "docs/a-b.md"), "# flat\n");
+    writeFileSync(opLog, "");
+
+    const refused = (args, status) => {
+      r = run(["seal", ...args], { cwd: repo, env });
+      assert.equal(r.status, status, r.stderr);
+      assert.match(r.stderr, /INVALID: docs\/a.b\.md and docs\/a.b\.md have the same claim name docs-a-b-md\.attestation\.json/);
+      assert.match(r.stderr, /docs\/a-b\.md/);
+      assert.match(r.stderr, /docs\/a\/b\.md/);
+      assert.equal(readFileSync(attPath, "utf8"), before);
+      assert.equal(readFileSync(stalePath, "utf8"), staleBefore);
+      assert.deepEqual(readdirSync(claims), listing);
+      assert.doesNotMatch(readFileSync(opLog, "utf8"), /read op:\/\//);
+    };
+    refused(["docs/a-b.md"], 5);
+    refused(["docs/a-b.md", "--out", attPath], 5);
+    refused(["--all"], 5);
+    refused(["--stale"], 2); // the stored claim is still valid
+    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    refused(["--stale"], 2);
+    before = "{}\n";
+    writeFileSync(attPath, before);
+    refused(["--stale"], 2);
+
+    r = run(["seal", "docs/a-b.md", "--out", join(repo, "flat.json")], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("a file outside content_globs is a rival only while the stored claim covers it", () => {
+    const { repo, env } = setupRepo("rivals");
+    const cfgPath = join(repo, ".innsigle/config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, content_root: "docs", content_globs: ["docs/*.md"] }));
+    mkdirSync(join(repo, "docs"));
+    writeFileSync(join(repo, "README.md"), "# root\n");
+    let r = run(["seal", "README.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(join(repo, "docs/README.md"), "# docs\n");
+    r = run(["seal", "docs/README.md"], { cwd: repo, env });
+    assert.equal(r.status, 5, r.stderr);
+    assert.match(r.stderr, /docs\/README\.md and README\.md have the same claim name/);
+
+    rmSync(join(repo, ".innsigle/public/claims/README-md.attestation.json"));
+    for (const args of [["docs/README.md"], ["--stale"], ["--all"]]) {
+      writeFileSync(join(repo, "docs/README.md"), `# docs, before seal ${args}\n`);
+      r = run(["seal", ...args], { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr);
+      r = run(["verify", "--all"], { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr + r.stdout);
+      assert.match(r.stdout, /^VALID docs\/README\.md \(README-md\.attestation\.json\)$/m);
+    }
+
+    mkdirSync(join(repo, "a"));
+    writeFileSync(join(repo, "a/b.md"), "# nested\n");
+    r = run(["seal", "a/b.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(join(repo, "a/b.md"), "# nested, edited\n");
+    writeFileSync(join(repo, "a-b.md"), "# flat\n");
+    writeFileSync(join(repo, "docs/README.md"), "# docs, edited again\n");
+    r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /ok: resealed docs\/README\.md/);
+    assert.match(r.stderr, /skip \(.*\): a-b-md\.attestation\.json/);
+    rmSync(repo, { recursive: true, force: true });
+  });
+});
+
 describe("seal idempotence + self-verify (PLAN-001 A2)", () => {
   it("seal → seal is a no-op; --force re-seals", () => {
     const { repo, env, opLog } = setupRepo("a2");

@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { COMPOSITIONS, publishedContentUri } from "./site-pages.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
 
@@ -100,7 +100,7 @@ export function validateConfig(config) {
 }
 
 /** realpathSync that tolerates a path that does not exist yet. */
-function realpathish(p) {
+export function realpathish(p) {
   try {
     return realpathSync(p);
   } catch {
@@ -300,6 +300,36 @@ export function attestationSlug(repoRoot, contentPath, opts = {}) {
   return slug || "content";
 }
 
+/**
+ * Whether a claim whose document is gone is proven to have a current name: its
+ * signed uri must be the default uri of a document with a file extension and
+ * this claim name. An `id-<id>` name can never be proven, because the uri does
+ * not hold the id.
+ * @param {ReturnType<typeof loadProject>} project
+ * @param {string} name claim filename without .attestation.json
+ * @param {string | undefined} uri signed subject uri
+ */
+export function isCurrentName({ config, repoRoot }, name, uri) {
+  const root = realpathish(resolve(repoRoot));
+  const contentRoot = config?.content_root;
+  const home = contentRoot ? join(contentRoot, "index.md") : "index.html";
+  const site = guessContentUri(config, root, join(root, home));
+  if (!site || typeof uri !== "string" || !uri.startsWith(site)) return false;
+  const path = uri.slice(site.length).replace(/\/$/, "");
+  const candidates = contentRoot
+    ? [path, `curated/${path}`, `generated/${path.replace(/^reference\//, "")}`]
+        .flatMap((p) => [p, `${p}.md`, `${p}/index.md`])
+        .map((p) => join(root, contentRoot, p))
+    : ["", "public", "_site", "dist", "site"]
+        .flatMap((dir) => [join(root, dir, path), join(root, dir, path, "index.html")]);
+  return candidates.some(
+    (p) =>
+      extname(p) &&
+      guessContentUri(config, root, p) === uri &&
+      attestationSlug(root, p, { contentRoot }) === name,
+  );
+}
+
 /** Slug options from a loaded project (Helix: content_root = docs/website/content). */
 export function slugOpts(project) {
   return {
@@ -310,7 +340,7 @@ export function slugOpts(project) {
 
 /**
  * Legacy (pre-A1) attestation filename: basename minus extension.
- * Kept for verify fallback so existing sites keep verifying.
+ * Read by `verify <file>` only; status and seal report such a file as LEGACY.
  * @param {string} contentPath
  */
 export function legacyAttestationName(contentPath) {

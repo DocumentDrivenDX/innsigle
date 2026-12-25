@@ -144,7 +144,7 @@ describe("site build (product-microsite-ia)", () => {
     if (!buildKeyAvailable && r.status !== 0) {
       const bad = r.stdout
         .split("\n")
-        .filter((l) => /^(STALE|UNSEALED|INVALID|ORPHAN|AMBIGUOUS) /.test(l));
+        .filter((l) => /^(STALE|UNSEALED|INVALID|ORPHAN|AMBIGUOUS|LEGACY) /.test(l));
       const allBuildOwned =
         bad.length > 0 &&
         bad.every((l) => {

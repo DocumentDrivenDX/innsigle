@@ -70,9 +70,11 @@ Claim filenames use the canonical slug contract shared with the CLI
 non-alphanumeric characters collapsed to `-`, plus `.attestation.json` —
 for example `posts/hello/index.qmd` →
 `posts-hello-index-qmd.attestation.json`. The filter checks the
-slug-named claim first and falls back to scanning the rest of
-`.innsigle/public/claims/`, so legacy basename-named attestations keep
-matching by subject URI.
+slug-named claim first and falls back to matching the rest of
+`.innsigle/public/claims/` by subject URI. A legacy basename-named attestation
+renders no footer, because `innsigle verify --all` reports it as LEGACY: rename
+it to the current name of its document, or seal the document again and delete it.
+`innsigle verify <file>` still accepts it.
 
 At render time, `publish-innsigle` copies `.innsigle/public/` into
 `$QUARTO_PROJECT_OUTPUT_DIR/.well-known/innsigle/` (default `_site`), so
