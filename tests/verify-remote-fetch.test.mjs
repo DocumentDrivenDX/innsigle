@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { sha256Hex } from "../src/crypto.mjs";
 import { checkTrustPath, fetchBytes, loadRemoteVerifyInputs } from "../src/verify-remote.mjs";
 
 // Regression tests for audit finding 5: remote verify must bound response
@@ -405,4 +406,67 @@ describe("remote verify callers use the bounded fetch", () => {
       assert.equal(parsed, false, `${bad} body must not be read`);
     }
   });
+});
+
+describe("attestation discovery", () => {
+  const base = "https://issuer.example";
+  const pageUrl = `${base}/docs/page.html`;
+  const claims = `${base}/docs/.well-known/innsigle/claims`;
+  const first = `${claims}/page.attestation.json`;
+  const second = `${claims}/docs-page-html.attestation.json`;
+  const plain = "<p>hi</p>";
+  const claimFor = (name, bytes) => ({
+    payload: {
+      innsigle: "1",
+      type: "https://innsigle.dev/claim/colophon/v1",
+      issuer: { name, key_url: `${base}/keys.json` },
+      subjects: [{ digest: { alg: "sha256", value: sha256Hex(Buffer.from(bytes)) } }],
+      colophon: { composition: "mixed" },
+    },
+    signatures: [{}],
+  });
+  const embedded = `${plain}<script type="application/innsigle+json">${JSON.stringify(claimFor("embedded", "source markdown"))}</script>`;
+
+  for (const [name, page, candidates, issuer, embeddedSourceSeal] of [
+    [
+      "skips a candidate with empty signatures",
+      plain,
+      { [first]: { ...claimFor("first", plain), signatures: [] }, [second]: claimFor("second", plain) },
+      "second",
+      false,
+    ],
+    [
+      "skips a candidate for other bytes when a later one matches",
+      plain,
+      { [first]: claimFor("first", "other"), [second]: claimFor("second", plain) },
+      "second",
+      false,
+    ],
+    [
+      "keeps the first mismatching candidate over an embedded seal",
+      embedded,
+      { [first]: claimFor("first", "other"), [second]: claimFor("second", "another") },
+      "first",
+      false,
+    ],
+    [
+      "uses the embedded seal when the only candidate has empty signatures",
+      embedded,
+      { [first]: { ...claimFor("first", embedded), signatures: [] } },
+      "embedded",
+      true,
+    ],
+  ]) {
+    it(name, async () => {
+      const bodies = { [pageUrl]: page, [`${base}/keys.json`]: '{"keys":[]}' };
+      for (const [url, att] of Object.entries(candidates)) bodies[url] = JSON.stringify(att);
+      const loaded = await loadRemoteVerifyInputs({
+        contentArg: pageUrl,
+        fetchImpl: async (url) =>
+          url in bodies ? new Response(bodies[url]) : new Response("", { status: 404 }),
+      });
+      assert.equal(loaded.attestation.payload.issuer.name, issuer);
+      assert.equal(loaded.embeddedSourceSeal, embeddedSourceSeal);
+    });
+  }
 });
