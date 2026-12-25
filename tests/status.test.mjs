@@ -217,6 +217,11 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     r = verifyEdited((p) => { delete p.colophon; });
     assert.equal(r.status, 1, r.stderr + r.stdout);
     assert.match(r.stdout, /^INVALID\(schema: colophon .*\) m\.html/m);
+
+    writeFileSync(attPath, "null");
+    r = run(["verify", "--all"], { cwd: repo, env });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /^INVALID\(schema: payload .*\) - \(m-html/m);
     rmSync(repo, { recursive: true, force: true });
   });
 });

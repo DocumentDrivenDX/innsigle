@@ -442,7 +442,7 @@ async function cmdVerify(args) {
     console.error(`INVALID: schema: ${problem}`);
     process.exit(EXIT.badSchema);
   }
-  if (!attestation.signatures?.length) {
+  if (!Array.isArray(attestation.signatures) || !attestation.signatures.length) {
     console.error("INVALID: schema: missing signatures");
     process.exit(EXIT.badSchema);
   }

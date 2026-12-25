@@ -21,7 +21,7 @@ const SKIP_DIRS = new Set([".git", "node_modules", ".innsigle"]);
  */
 export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   const payload = attestation?.payload;
-  if (!payload?.innsigle || !attestation?.signatures?.length) {
+  if (!payload?.innsigle || !Array.isArray(attestation.signatures) || !attestation.signatures.length) {
     return { ok: false, reason: "schema" };
   }
   const sigBlock = attestation.signatures[0];
@@ -177,11 +177,12 @@ function sourceFromUri(repoRoot, uri, claimName, slugOf) {
  * to a source file. States: VALID | STALE | ORPHAN | AMBIGUOUS (plus INVALID
  * for unparsable claim files). AMBIGUOUS means several files share the claim's
  * slug/legacy key and none matches the claim digest — never resolved by guess.
+ * `attestation` is undefined only for a file that is not JSON.
  * Also lists UNSEALED files for config.content_globs.
  *
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
- *   attestation: object | null, state: string, source: string | null }>,
+ *   attestation: any, state: string, source: string | null }>,
  *   unsealed: string[] }}
  */
 export function collectStatus(project) {
@@ -210,11 +211,11 @@ export function collectStatus(project) {
   for (const fname of fnames) {
     const name = fname.slice(0, -".attestation.json".length);
     const claimPath = join(claimsDir, fname);
-    let attestation = null;
+    let attestation;
     try {
       attestation = JSON.parse(readFileSync(claimPath, "utf8"));
     } catch {
-      attestation = null;
+      attestation = undefined;
     }
     if (!attestation?.payload?.subjects?.[0]?.digest?.value) {
       entries.push({ name, fname, claimPath, attestation, state: "INVALID", source: null });
@@ -385,7 +386,7 @@ export function runVerifyAll(args, deps = {}) {
   let reviewFailures = 0;
   for (const e of entries) {
     let state = e.state;
-    const problem = e.attestation && validateColophonPayload(e.attestation.payload);
+    const problem = e.attestation !== undefined && validateColophonPayload(e.attestation?.payload);
     if (problem) {
       state = `INVALID(schema: ${problem})`;
     } else if (state === "VALID") {

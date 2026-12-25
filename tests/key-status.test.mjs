@@ -136,15 +136,21 @@ describe("colophon claim schema: library, CLI and browser verifier agree", () =>
     });
   }
 
-  it("missing signatures", async () => {
-    const f = fixture({}, BEFORE);
-    f.attestation.signatures = [];
-    const verifyInBrowser = await loadWidget(dir);
-    assert.equal((await verifyInBrowser(f)).reason, "schema: missing signatures");
-    const run = cliVerify(dir, f);
-    assert.equal(run.status, 5);
-    assert.equal(run.stderr, "INVALID: schema: missing signatures\n");
-  });
+  for (const [name, signaturesOf] of [
+    ["empty signatures", () => []],
+    ["signatures not an array", ([sig]) => ({ length: 1, 0: sig })],
+  ]) {
+    it(name, async () => {
+      const f = fixture({}, BEFORE);
+      f.attestation.signatures = signaturesOf(f.attestation.signatures);
+      const verifyInBrowser = await loadWidget(dir);
+      assert.equal(checkColophonAttestation(f).reason, "schema");
+      assert.equal((await verifyInBrowser(f)).reason, "schema: missing signatures");
+      const run = cliVerify(dir, f);
+      assert.equal(run.status, 5);
+      assert.equal(run.stderr, "INVALID: schema: missing signatures\n");
+    });
+  }
 });
 
 describe("key status: library and browser verifier agree", () => {
