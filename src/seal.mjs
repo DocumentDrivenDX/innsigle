@@ -26,7 +26,7 @@ import {
 } from "./config.mjs";
 import { COLOPHON_TYPE } from "./colophon-claim.mjs";
 import { proposeColo, syncProvenance, validateHumanInput } from "./provenance/index.mjs";
-import { checkColophonAttestation, collectStatus, filesMatchingGlobs } from "./status.mjs";
+import { checkColophonAttestation, collectStatus, filesMatchingGlobs, formatLine } from "./status.mjs";
 import { carryOver, confirmTTY } from "./review.mjs";
 import { attachEvidence, evidenceLines } from "./evidence.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
@@ -219,6 +219,28 @@ function docIdProblem(project, abs, rel) {
   return null;
 }
 
+function sharedNameMessage(fname, documents) {
+  return (
+    `${documents.join(" and ")} have the same claim name ${fname} — ` +
+    "rename one, or give each its own id (attestation_key.frontmatter)"
+  );
+}
+
+/**
+ * Two documents with one claim name would overwrite each other's claim and
+ * reviews. Returns a problem string or null.
+ */
+function sharedNameProblem(project, abs, rel, rivalsOf) {
+  const rivals = rivalsOf(abs);
+  if (!rivals.length) return null;
+  const fname = basename(defaultAttestationPath(project.repoRoot, abs, slugOpts(project)));
+  return sharedNameMessage(fname, [rel, ...rivals]);
+}
+
+function reportLegacy(entries, log) {
+  for (const e of entries) if (e.state === "LEGACY") log(formatLine(e));
+}
+
 function loadKeysDoc(project) {
   return JSON.parse(readFileSync(project.keysPath, "utf8"));
 }
@@ -304,25 +326,19 @@ function runSealStale(args, deps) {
   if (!issuer) return 5;
 
   const { entries } = collectStatus(project);
-  // AMBIGUOUS claims (colliding slug/legacy keys, no digest match) are never
-  // resealed: signing would risk asserting the wrong file's provenance and
-  // deleting the correct claim (F1). Skip with a warning; resolve manually.
+  reportLegacy(entries, log);
+  let failures = 0;
   for (const e of entries) {
-    if (e.state !== "AMBIGUOUS") continue;
-    const cands = (e.candidates || []).join(", ");
-    log(
-      `warn: skipping AMBIGUOUS claim ${e.fname}: multiple candidate sources` +
-        (cands ? ` (${cands})` : "") +
-        " and none matches the claim digest — not resealing, not deleting",
-    );
+    if (!(e.candidates?.length > 1)) continue;
+    err(`INVALID: ${sharedNameMessage(e.fname, e.candidates)}; claim left unchanged`);
+    failures++;
   }
   const stale = entries.filter((e) => e.state === "STALE");
-  if (!stale.length) {
+  if (!stale.length && !failures) {
     log("up to date: no stale claims");
     return 0;
   }
 
-  let failures = 0;
   for (const e of stale) {
     const srcAbs = join(project.repoRoot, e.source);
     const contentBytes = readFileSync(srcAbs);
@@ -349,18 +365,14 @@ function runSealStale(args, deps) {
       nowIso,
     });
     const attestation = signAttestation(claim, material.pem, nowIso);
-    const outPath = defaultAttestationPath(project.repoRoot, srcAbs, slugOpts(project));
-    const res = writeVerified({ outPath, attestation, project, contentBytes });
+    const res = writeVerified({ outPath: e.claimPath, attestation, project, contentBytes });
     if (!res.ok) {
       err(`INVALID: reseal self-verify failed for ${e.source} (${res.reason})`);
       failures++;
       continue;
     }
-    if (outPath !== e.claimPath && existsSync(e.claimPath)) {
-      unlinkSync(e.claimPath); // migrate legacy-named claim to canonical slug
-    }
     log(`ok: resealed ${e.source}`);
-    log(`attestation=${outPath}`);
+    log(`attestation=${e.claimPath}`);
   }
   return failures ? 2 : 0;
 }
@@ -401,6 +413,17 @@ function runSealAll(args, deps) {
   if (!files.length) {
     err("INVALID: content_globs matched no files");
     return 5;
+  }
+
+  const { entries, rivalsOf } = collectStatus(project);
+  reportLegacy(entries, log);
+  for (const rel of files) {
+    const abs = join(project.repoRoot, rel);
+    const problem = docIdProblem(project, abs, rel) || sharedNameProblem(project, abs, rel, rivalsOf);
+    if (problem) {
+      err(`INVALID: ${problem}`);
+      return 5;
+    }
   }
 
   const roleFilter = arg(args, "--role"); // human | build | undefined (both)
@@ -453,11 +476,6 @@ function runSealAll(args, deps) {
     const abs = join(project.repoRoot, rel);
     const contentBytes = readFileSync(abs);
     const digestHex = sha256Hex(contentBytes);
-    const idProblem = docIdProblem(project, abs, rel);
-    if (idProblem) {
-      err(`INVALID: ${idProblem}`);
-      return 5;
-    }
     const outPath = defaultAttestationPath(project.repoRoot, abs, slugOpts(project));
     const sidecarPath = join(dirname(abs), "colo.json");
     let sidecarColo = null;
@@ -612,7 +630,6 @@ function runSealAll(args, deps) {
     sealed++;
   }
 
-  const { entries } = collectStatus(project);
   let removed = 0;
   for (const e of entries) {
     if (e.state !== "ORPHAN") continue;
@@ -712,6 +729,18 @@ export function runSeal(args, deps) {
   const issuer = issuerFromProject(project, err);
   if (!issuer) return 5;
 
+  const contentAbs = resolve(contentPath);
+  const contentRel = relative(project.repoRoot, contentAbs).split("\\").join("/");
+  const { entries, rivalsOf } = collectStatus(project);
+  reportLegacy(entries, log);
+  const problem =
+    docIdProblem(project, contentAbs, contentRel) ||
+    (!arg(args, "--out") && sharedNameProblem(project, contentAbs, contentRel, rivalsOf));
+  if (problem) {
+    err(`INVALID: ${problem}`);
+    return 5;
+  }
+
   const auto = args.includes("--auto");
   let colophon;
   let autoSync = null;
@@ -782,11 +811,6 @@ export function runSeal(args, deps) {
   const uri =
     arg(args, "--uri") || guessContentUri(project.config, project.repoRoot, contentPath);
 
-  const idProblem = docIdProblem(project, resolve(contentPath), relative(project.repoRoot, resolve(contentPath)).split("\\").join("/"));
-  if (idProblem) {
-    err(`INVALID: ${idProblem}`);
-    return 5;
-  }
   const contentBytes = readFileSync(contentPath);
   const digestHex = sha256Hex(contentBytes);
   const outPath =
@@ -890,7 +914,8 @@ export function runSeal(args, deps) {
  * Prefers paths next to the content file, then .innsigle/ for the project that
  * owns that file (walk up from content), then cwd project.
  * Attestation lookup tries the canonical slug name first (PLAN-001 A1), then
- * the legacy basename-minus-extension name so existing sites keep verifying.
+ * the legacy basename-minus-extension name. Verify only reads, and still
+ * checks digest and signature.
  * @param {string[]} args
  */
 export function resolveVerifyPaths(args) {

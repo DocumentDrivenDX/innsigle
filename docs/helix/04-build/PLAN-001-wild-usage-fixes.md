@@ -45,7 +45,9 @@ Each task: code + unit test in `tests/*.test.mjs` (`node --test`), same PR.
   wild slug: project-relative path, non-alphanumeric runs → `-`
   (`posts-source-shaped-tables-index-qmd.attestation.json`) — identical to
   `filters/innsigle.lua` and helix's badge partial. `resolveVerifyPaths` looks
-  up slug first, legacy basename second (existing sites keep verifying).
+  up slug first, legacy basename second: a legacy-named claim still verifies
+  when you name it. Status and sealing use current names only and report a
+  legacy file.
   *Exit:* two sibling `index.qmd` files seal to distinct paths; legacy-named
   attestation still verifies.
 - **A2. Idempotent, self-verifying seal.** Before signing: if the existing
@@ -172,9 +174,10 @@ contained every fact in it. Close that loop:
   text. Mitigate: summaries/counts only, existing redaction pass, PROV-08
   auto-publish stays off, L2 stays under `.innsigle/provenance/` (not
   `public/`) unless explicitly published.
-- **Naming migration:** consumers with legacy basename attestations must keep
-  verifying — covered by the A1 fallback; `status` flags legacy names for
-  one-command re-seal.
+- **Legacy names:** a legacy-named claim still verifies when you name it (A1
+  fallback). Status and sealing use current names only: `status` flags a legacy
+  file as LEGACY and `verify --all` fails on it until you rename it, or seal the
+  document again and delete the file.
 - **Review-gate erosion:** `--auto --yes` in agent hands could rubber-stamp
   colos. Mitigate: `--yes` still prints the colo into the log, FR-4a refusal
   is not overridable without `--force-composition --notes`, and the skill

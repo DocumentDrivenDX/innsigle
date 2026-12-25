@@ -32,8 +32,22 @@
   Eleventy/VitePress integration templates; and 256px PNG social mark assets
   (`docs/sample/assets/marks/innsigle-*.png`).
 
+### Changed
+
+- **A claim belongs to the document whose current name it has.** A file with the
+  earlier basename-only name (`index.attestation.json`) is reported as LEGACY by
+  `status`, `doctor` and `seal`, and `verify --all` now fails on it. Rename it to
+  the current name of its document, or seal the document again and delete the
+  file. `seal --stale` no longer migrates it, and no seal command changes or
+  deletes it. `verify <file>` and `verify <url>` still accept it.
+
 ### Fixed
 
+- **Two documents with one claim name are refused:** `docs/a/b.md` and
+  `docs/a-b.md` share the name `docs-a-b-md`. `seal` and `seal --all` now name
+  both and exit 5 before using a key or writing a file, and `seal --stale` leaves
+  the claim unchanged and exits 2. Rename one, or configure
+  `attestation_key.frontmatter`.
 - **One colophon-claim schema check everywhere:** `verify`, `verify --all`,
   `seal` and the browser verifier require `innsigle: "1"`, the colophon claim
   type, an absolute `issuer.key_url`, a sha256 subject digest and a known

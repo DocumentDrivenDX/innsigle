@@ -54,7 +54,8 @@ for example `posts/hello/index.qmd` →
 `posts-hello-index-qmd.attestation.json`. The filter checks the
 slug-named claim first and falls back to scanning the rest of
 `.innsigle/public/claims/`, so legacy basename-named attestations keep
-matching by subject URI.
+matching by subject URI. In the CLI, a legacy-named claim still verifies when
+you name it; status and sealing use current names only and report a legacy file.
 
 At render time, `publish-innsigle` copies `.innsigle/public/` into
 `$QUARTO_PROJECT_OUTPUT_DIR/.well-known/innsigle/` (default `_site`), so

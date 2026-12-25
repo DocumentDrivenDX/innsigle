@@ -306,6 +306,18 @@ the key is `id-<id>` where `<id>` is the front-matter value, which MUST match
 `^[a-z0-9][a-z0-9._-]{0,127}$` and be unique among `content_globs`; `seal` MUST
 fail (exit 5) on a missing, malformed or duplicate id.
 
+A claim belongs to the document whose current name it has, and to no other. A
+file under the earlier basename-only name (`index.attestation.json`) is not a
+claim for `status`, `verify --all`, `doctor` and `seal`: they MUST report it as
+LEGACY, `verify --all` MUST fail on it, and `seal` MUST NOT reseal, move or
+delete it. `verify <file>` and `verify <url>` MAY still look it up.
+
+Documents with the same current name are rivals when they match `content_globs`
+(any file when none are configured) or the stored claim covers their bytes.
+`seal` and `seal --all` MUST name the rivals and fail (exit 5) before using a key
+or writing a file; `seal --out` is exempt. `seal --stale` MUST name them, leave
+that claim unchanged, continue, and exit non-zero.
+
 ### Issuer document (at `key_url`)
 
 Canonical document for key discovery and optional web-of-trust edges (**ADR-003**).

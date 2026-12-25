@@ -100,7 +100,7 @@ export function validateConfig(config) {
 }
 
 /** realpathSync that tolerates a path that does not exist yet. */
-function realpathish(p) {
+export function realpathish(p) {
   try {
     return realpathSync(p);
   } catch {
@@ -308,7 +308,7 @@ export function slugOpts(project) {
 
 /**
  * Legacy (pre-A1) attestation filename: basename minus extension.
- * Kept for verify fallback so existing sites keep verifying.
+ * Read by `verify <file>` only; status and seal report such a file as LEGACY.
  * @param {string} contentPath
  */
 export function legacyAttestationName(contentPath) {

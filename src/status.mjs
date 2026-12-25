@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
-import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
+import {
+  attestationSlug,
+  legacyAttestationName,
+  loadProject,
+  realpathish,
+  slugOpts,
+} from "./config.mjs";
 import { validateColophonPayload } from "./colophon-claim.mjs";
 import { validateHumanInput } from "./provenance/index.mjs";
 import {
@@ -148,59 +154,52 @@ export function globToRegExp(glob) {
   return new RegExp(`^${re}$`);
 }
 
-function legacyBase(relPath) {
-  return basename(relPath).replace(/\.[^.]+$/, "") || "content";
-}
-
-/** Try to invert the slug via the subject uri path (A1). */
-function sourceFromUri(repoRoot, uri, claimName, slugOf) {
-  if (!uri) return null;
-  let path;
-  try {
-    path = decodeURIComponent(new URL(uri).pathname);
-  } catch {
-    return null;
-  }
-  if (path.endsWith("/")) path += "index.html";
-  path = path.replace(/^\/+/, "");
-  if (!path) return null;
-  const candidates = [path, `public/${path}`, `_site/${path}`, `dist/${path}`, `site/${path}`];
-  for (const rel of candidates) {
-    if (!existsSync(join(repoRoot, rel))) continue;
-    if (slugOf(rel) === claimName || legacyBase(rel) === claimName) return rel;
-  }
-  return null;
-}
-
 /**
- * Scan .innsigle/public/claims/*.attestation.json and map each subject back
- * to a source file. States: VALID | STALE | ORPHAN | AMBIGUOUS (plus INVALID
- * for unparsable claim files). AMBIGUOUS means several files share the claim's
- * slug/legacy key and none matches the claim digest — never resolved by guess.
- * `attestation` is undefined only for a file that is not JSON.
- * Also lists UNSEALED files for config.content_globs.
+ * Scan .innsigle/public/claims/*.attestation.json. A claim belongs to the
+ * document whose current claim name it has. States: VALID | STALE | ORPHAN |
+ * AMBIGUOUS (several documents have that name and the claim covers none of
+ * them) | LEGACY (only the pre-A1 name of a document, so not its claim) |
+ * INVALID (unparsable claim file). `attestation` is undefined for a LEGACY file
+ * and for one that is not JSON. `candidates` are the documents with the claim's
+ * name; more than one means the name clashes.
+ * Also lists UNSEALED files for config.content_globs. `rivalsOf(path)` gives the
+ * other documents with the same claim name: those in content_globs (any file
+ * when none are configured) and those whose bytes the stored claim covers.
  *
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
- *   attestation: any, state: string, source: string | null }>,
- *   unsealed: string[] }}
+ *   attestation?: any, state: string, source: string | null, candidates?: string[] }>,
+ *   unsealed: string[], rivalsOf: (path: string) => string[] }}
  */
 export function collectStatus(project) {
   const { repoRoot, claimsDir } = project;
   const files = listRepoFiles(repoRoot);
-  const slugOf = (rel) => attestationSlug(repoRoot, join(repoRoot, rel), slugOpts(project));
-  // Multi-candidate maps: slugs and legacy basenames can collide across
-  // distinct files, so keep every candidate and disambiguate per claim.
-  const slugCandidates = new Map();
-  const legacyCandidates = new Map();
-  for (const rel of files) {
-    const slug = slugOf(rel);
-    if (!slugCandidates.has(slug)) slugCandidates.set(slug, []);
-    slugCandidates.get(slug).push(rel);
-    const base = legacyBase(rel);
-    if (!legacyCandidates.has(base)) legacyCandidates.set(base, []);
-    legacyCandidates.get(base).push(rel);
+  const globs = project.config?.content_globs;
+  const regexes = Array.isArray(globs) ? globs.map((g) => globToRegExp(g)) : [];
+  const content = new Set(
+    regexes.length ? files.filter((rel) => regexes.some((re) => re.test(rel))) : files,
+  );
+  const nameOf = (path) => attestationSlug(repoRoot, path, slugOpts(project));
+  // Claim name → real path → file: a symlink and its target are one document.
+  const byName = new Map();
+  for (const rel of new Set([...content, ...files])) {
+    const path = join(repoRoot, rel);
+    const name = nameOf(path);
+    if (!byName.has(name)) byName.set(name, new Map());
+    const documents = byName.get(name);
+    const real = realpathish(path);
+    if (!documents.has(real)) documents.set(real, rel);
   }
+  const legacyNames = new Set(files.map((rel) => legacyAttestationName(rel)));
+  const claimDigests = new Map();
+  const isCovered = (rel, name) => {
+    try {
+      return sha256Hex(readFileSync(join(repoRoot, rel))) === claimDigests.get(name);
+    } catch {
+      return false;
+    }
+  };
+  const isRival = (rel, name) => content.has(rel) || isCovered(rel, name);
 
   const entries = [];
   const fnames = existsSync(claimsDir)
@@ -211,98 +210,60 @@ export function collectStatus(project) {
   for (const fname of fnames) {
     const name = fname.slice(0, -".attestation.json".length);
     const claimPath = join(claimsDir, fname);
+    const named = [...(byName.get(name)?.values() ?? [])];
+    if (!named.length && legacyNames.has(fname)) {
+      entries.push({ name, fname, claimPath, state: "LEGACY", source: null });
+      continue;
+    }
     let attestation;
     try {
       attestation = JSON.parse(readFileSync(claimPath, "utf8"));
     } catch {
       attestation = undefined;
     }
-    if (!attestation?.payload?.subjects?.[0]?.digest?.value) {
+    const claimDigest = attestation?.payload?.subjects?.[0]?.digest?.value;
+    if (!claimDigest) {
       entries.push({ name, fname, claimPath, attestation, state: "INVALID", source: null });
       continue;
     }
-    const uri = attestation.payload.subjects[0].uri;
-    const claimDigest = attestation.payload.subjects[0].digest.value;
-    // Candidate sources, in preference order: explicit uri mapping, then the
-    // canonical slug key, then the legacy basename key.
-    const uriSource = sourceFromUri(repoRoot, uri, name, slugOf);
-    let keyKind = null;
-    let candidates = [];
-    if (uriSource) {
-      keyKind = "uri";
-      candidates = [uriSource];
-    } else if (slugCandidates.has(name)) {
-      keyKind = "slug";
-      candidates = slugCandidates.get(name);
-    } else if (legacyCandidates.has(name)) {
-      keyKind = "legacy";
-      candidates = legacyCandidates.get(name);
-    }
-    if (!candidates.length) {
+    if (!named.length) {
       entries.push({ name, fname, claimPath, attestation, state: "ORPHAN", source: null });
       continue;
     }
-    const digestOf = (rel) => {
-      try {
-        return sha256Hex(readFileSync(join(repoRoot, rel)));
-      } catch {
-        return null;
-      }
-    };
-    // A claim resolves to a file only when the digest confirms it, or when
-    // the mapping is unambiguous. Never guess among colliding candidates.
-    const digestMatches = candidates.filter((rel) => digestOf(rel) === claimDigest);
-    if (digestMatches.length) {
-      entries.push({
-        name, fname, claimPath, attestation, state: "VALID", source: digestMatches[0],
-      });
-      continue;
-    }
-    const single = candidates.length === 1 ? candidates[0] : null;
-    const staleSource =
-      keyKind === "uri"
-        ? candidates[0]
-        : keyKind === "slug"
-          ? single
-          : single && slugOf(single) === name // legacy key: require slug confirmation
-            ? single
-            : null;
-    if (staleSource) {
-      entries.push({
-        name, fname, claimPath, attestation, state: "STALE", source: staleSource,
-      });
-      continue;
-    }
-    entries.push({
-      name, fname, claimPath, attestation, state: "AMBIGUOUS", source: null,
-      candidates: [...candidates],
-    });
+    claimDigests.set(name, claimDigest);
+    const rivals = named.filter((rel) => isRival(rel, name));
+    const candidates = rivals.length ? rivals : named;
+    const covered = candidates.find((rel) => isCovered(rel, name));
+    const source = covered ?? (candidates.length === 1 ? candidates[0] : null);
+    const state = covered ? "VALID" : source ? "STALE" : "AMBIGUOUS";
+    entries.push({ name, fname, claimPath, attestation, state, source, candidates });
   }
 
-  const globs = project.config?.content_globs;
-  const unsealed = [];
-  if (Array.isArray(globs) && globs.length) {
-    const sealed = new Set(entries.map((e) => e.source).filter(Boolean));
-    const regexes = globs.map((g) => globToRegExp(g));
-    for (const rel of files) {
-      if (sealed.has(rel)) continue;
-      if (regexes.some((re) => re.test(rel))) unsealed.push(rel);
-    }
-  }
-  return { entries, unsealed };
+  const sealed = new Set(entries.map((e) => e.source));
+  const unsealed = regexes.length ? [...content].filter((rel) => !sealed.has(rel)) : [];
+  const rivalsOf = (path) => {
+    const name = nameOf(path);
+    const self = realpathish(path);
+    return [...(byName.get(name) ?? [])]
+      .filter(([real, rel]) => real !== self && isRival(rel, name))
+      .map(([, rel]) => rel);
+  };
+  return { entries, unsealed, rivalsOf };
 }
 
 function nowIsoDefault() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function formatLine(e) {
-  if (e.source) return `${e.state} ${e.source} (${e.fname})`;
-  return `${e.state} - (${e.fname})`;
+/** One report line for a collectStatus entry. */
+export function formatLine(e) {
+  const line = `${e.state} ${e.source || "-"} (${e.fname})`;
+  if (e.state !== "LEGACY") return line;
+  return `${line}: rename it to the current name of its document, or seal the document again and delete this file`;
 }
 
 /**
- * innsigle status — report VALID / STALE / ORPHAN / AMBIGUOUS per claim, plus UNSEALED
+ * innsigle status — report VALID / STALE / ORPHAN / AMBIGUOUS / LEGACY per claim, plus UNSEALED
  * content_globs matches. Reporting only; always exit 0 once the project loads.
  * @returns {number} exit code
  */
@@ -338,7 +299,7 @@ export function runStatus(args, deps = {}) {
   let line =
     `total=${entries.length} valid=${count("VALID")} stale=${count("STALE")} ` +
     `orphan=${count("ORPHAN")} unsealed=${unsealed.length} ` +
-    `ambiguous=${count("AMBIGUOUS")}`;
+    `ambiguous=${count("AMBIGUOUS")} legacy=${count("LEGACY")}`;
   if (showReview) {
     const rc = (s) => entries.filter((e) => e.review?.state === s).length;
     line +=
@@ -353,7 +314,7 @@ export function runStatus(args, deps = {}) {
 /**
  * innsigle verify --all — CI gate. Signature-verifies every VALID claim
  * against .innsigle/public/keys.json; exits nonzero if anything is not VALID
- * (STALE, ORPHAN, INVALID, bad signature, or UNSEALED content).
+ * (STALE, ORPHAN, LEGACY, INVALID, bad signature, or UNSEALED content).
  * @returns {number} exit code
  */
 export function runVerifyAll(args, deps = {}) {
@@ -395,7 +356,7 @@ export function runVerifyAll(args, deps = {}) {
       if (!check.ok) state = `INVALID(${check.reason})`;
     }
     if (state !== "VALID") failures++;
-    let line = e.source ? `${state} ${e.source} (${e.fname})` : `${state} - (${e.fname})`;
+    let line = formatLine({ ...e, state });
     if (showReview && e.review) {
       line += ` ${reviewLabel(e)}`;
       // Only count review gaps on claims that are otherwise VALID, so a

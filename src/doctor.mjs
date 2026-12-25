@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadProject, validateConfig } from "./config.mjs";
 import { findHugoConfig, hasMounts, mountsYaml } from "./hugo.mjs";
-import { collectStatus } from "./status.mjs";
+import { collectStatus, formatLine } from "./status.mjs";
 import { kindFromFrontmatter } from "./site-pages.mjs";
 
 const REQUIRED_MOUNTS = [
@@ -162,6 +162,7 @@ export function runDoctor(args, deps = {}) {
     } else {
       ok(`claims: ${line}`);
     }
+    for (const e of entries.filter((x) => x.state === "LEGACY")) fail(formatLine(e));
   } catch (e) {
     warn(`claims: could not be collected (${e.message})`);
   }
