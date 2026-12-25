@@ -4,7 +4,10 @@ Innsigle Colophon Filter for Quarto
 Appends a colophon footer to any document covered by a verified Innsigle
 claim in .innsigle/public/claims/. A claim matches when one of its
 subjects' URIs ends with the document's project-relative source path AND
-the subject's sha256 digest matches the current source bytes. A matching
+the subject's sha256 digest matches the current source bytes AND
+.innsigle/public/verified.json lists that exact claim file as verified. The
+filter does not check signatures itself: run
+`innsigle verify --all --write-results` before every render. A matching
 URI with a stale digest produces a render warning and no footer, so an
 edited-but-not-resealed post never displays a seal that fails
 verification. Re-run `innsigle seal <source>` after editing.
@@ -14,14 +17,15 @@ Claim filenames follow the canonical slug contract shared with
 every run of non-alphanumeric characters collapsed to "-", plus
 ".attestation.json" (posts/hello/index.qmd →
 posts-hello-index-qmd.attestation.json). The slug-named claim is checked
-first; the remaining *.json files in the claims directory are scanned as
-a fallback so legacy basename-named attestations keep working.
+first; the remaining *.attestation.json files are scanned as a fallback so
+legacy basename-named attestations keep working.
 
 The attestation link points at /.well-known/innsigle/claims/<file>, which
 the publish-innsigle post-render script copies into every rendered site.
 --]]
 
 local CLAIMS_DIR = ".innsigle/public/claims"
+local RESULTS_FILE = ".innsigle/public/verified.json"
 
 local function read_file(path)
   local f = io.open(path, "rb")
@@ -163,7 +167,7 @@ end
 -- on sites behind an auth proxy). <details>/<summary> keeps it usable
 -- without JS, on touch screens, and via keyboard; hover only highlights
 -- the seal.
-local function colophon_block(claim, raw_json, claim_file, subject, keys_doc, rel)
+local function colophon_block(claim, raw_json, claim_file, subject, keys_doc, rel, verified_reviews)
   local payload = claim.payload or {}
   local colo = payload.colophon or {}
   local issuer = payload.issuer or {}
@@ -233,24 +237,16 @@ local function colophon_block(claim, raw_json, claim_file, subject, keys_doc, re
 
   -- Human review claims (ADR-005)
   local review_rows = ""
-  if type(claim.reviews) == "table" and #claim.reviews > 0 then
-    local rparts = {}
-    for _, rev_att in ipairs(claim.reviews) do
-      local rpl = type(rev_att) == "table" and rev_att.payload or nil
-      local rev = rpl and rpl.review or nil
-      if rev then
-        local reviewer = rev.reviewer or {}
-        local who = html_escape(reviewer.name or reviewer.key_id or "reviewer")
-        local rsub = (rpl.subjects or {})[1] or {}
-        local stale = (rsub.digest or {}).value ~= digest.value
-        local scope = type(rev.scope) == "string" and rev.scope or "partial"
-        table.insert(rparts,
-          '<dt>Human review</dt><dd>' .. (stale and "stale review" or "reviewed")
-          .. ' by ' .. who .. ' (' .. html_escape(scope) .. ', '
-          .. html_escape(rpl.issued_at or "") .. ')</dd>')
-      end
-    end
-    review_rows = table.concat(rparts)
+  for _, i in ipairs(verified_reviews) do
+    local rpl = claim.reviews[i + 1].payload
+    local rev = rpl.review
+    local who = html_escape(rev.reviewer.name or rev.reviewer.key_id)
+    local stale = rpl.subjects[1].digest.value ~= digest.value
+    local scope = type(rev.scope) == "string" and rev.scope or "partial"
+    review_rows = review_rows
+      .. '<dt>Human review</dt><dd>' .. (stale and "stale review" or "reviewed")
+      .. ' by ' .. who .. ' (' .. html_escape(scope) .. ', '
+      .. html_escape(rpl.issued_at) .. ')</dd>'
   end
 
   -- Evidence ledger summary (ADR-006)
@@ -312,26 +308,49 @@ local function colophon_block(claim, raw_json, claim_file, subject, keys_doc, re
   return pandoc.RawBlock("html", html)
 end
 
--- Try one claim file. Returns the modified doc when the claim covers
--- `rel` (or matched by stable front-matter id) with a fresh digest.
-local function try_claim(doc, claims_dir, name, rel, input, keys_doc, matched_by_id)
-  local raw = read_file(pandoc.path.join({ claims_dir, name }))
-  local parsed, claim = pcall(quarto.json.decode, raw or "")
-  local payload = parsed and claim and claim.payload or nil
-  for _, subject in ipairs(payload and payload.subjects or {}) do
+-- Decode a claim and list its subjects that cover `rel` (all of them when the
+-- claim was matched by stable front-matter id). Raises on a malformed claim.
+local function covering_subjects(raw, rel, matched_by_id)
+  local claim = quarto.json.decode(raw)
+  local subjects = {}
+  for _, subject in ipairs(claim.payload.subjects) do
     if matched_by_id or uri_matches(subject.uri or "", rel) then
-      local digest = subject.digest or {}
-      if digest.alg ~= "sha256" then
-        warn(rel .. ": claim " .. name .. " uses unsupported digest alg '"
-          .. tostring(digest.alg) .. "'; no colophon rendered")
-      elseif sha256_hex(read_file(input)) ~= digest.value then
-        warn(rel .. ": source bytes no longer match claim " .. name
-          .. " (edited since sealing?); re-run `innsigle seal` "
-          .. "-- no colophon rendered")
-      else
-        doc.blocks:insert(colophon_block(claim, raw, name, subject, keys_doc, rel))
-        return doc
-      end
+      table.insert(subjects, subject)
+    end
+  end
+  return claim, subjects
+end
+
+-- Try one claim file. Returns the modified doc when the claim covers
+-- `rel` with a fresh digest and `checked`, its verified.json entry, still
+-- describes the claim file. A missing or outdated entry is reported once per
+-- build by publish-innsigle; a malformed claim is reported by the verify step.
+local function try_claim(doc, claims_dir, name, rel, input, keys_doc, matched_by_id, checked)
+  if not checked then
+    return nil
+  end
+  local raw = read_file(pandoc.path.join({ claims_dir, name }))
+  local parsed, claim, subjects = pcall(covering_subjects, raw, rel, matched_by_id)
+  if not parsed or #subjects == 0 or sha256_hex(raw) ~= checked.sha256 then
+    return nil
+  end
+  if not checked.verified then
+    warn(rel .. ": claim " .. name .. " did not verify (edited since sealing? see "
+      .. "`innsigle verify --all`); no colophon rendered")
+    return nil
+  end
+  for _, subject in ipairs(subjects) do
+    local digest = subject.digest or {}
+    if digest.alg ~= "sha256" then
+      warn(rel .. ": claim " .. name .. " uses unsupported digest alg '"
+        .. tostring(digest.alg) .. "'; no colophon rendered")
+    elseif sha256_hex(read_file(input)) ~= digest.value then
+      warn(rel .. ": source bytes no longer match claim " .. name
+        .. " (edited since sealing?); re-run `innsigle seal` "
+        .. "-- no colophon rendered")
+    else
+      doc.blocks:insert(colophon_block(claim, raw, name, subject, keys_doc, rel, checked.reviews))
+      return doc
     end
   end
   return nil
@@ -359,6 +378,9 @@ function Pandoc(doc)
   local _, keys_doc = pcall(quarto.json.decode, keys_raw or "")
   if type(keys_doc) ~= "table" then keys_doc = nil end
 
+  local results_raw = read_file(pandoc.path.join({ project_dir, RESULTS_FILE }))
+  local results = results_raw and quarto.json.decode(results_raw).claims or {}
+
   -- Check stable front-matter document id (ADR-005 D5) when configured.
   local id_slug = nil
   local cfg_raw = read_file(pandoc.path.join({ project_dir, ".innsigle/config.json" }))
@@ -380,14 +402,14 @@ function Pandoc(doc)
       id_present = true
     elseif name == slug then
       table.insert(ordered, id_present and 2 or 1, name)
-    elseif name:match("%.attestation%.json$") or
-        (name:match("%.json$") and not name:match("%.claim%.json$")) then
+    elseif name:match("%.attestation%.json$") then
       table.insert(ordered, name)
     end
   end
 
   for _, name in ipairs(ordered) do
-    local sealed = try_claim(doc, claims_dir, name, rel, input, keys_doc, id_slug ~= nil and name == id_slug)
+    local sealed = try_claim(doc, claims_dir, name, rel, input, keys_doc, id_slug ~= nil and name == id_slug,
+      results[name])
     if sealed then
       return sealed
     end

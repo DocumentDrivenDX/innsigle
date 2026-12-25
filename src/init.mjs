@@ -77,7 +77,7 @@ function addBuildKeyToRepo({ dir, configPath, nowIso, log, err, opAccount, human
   const giPath = join(dir, DIR_NAME, ".gitignore");
   const curGi = existsSync(giPath) ? readFileSync(giPath, "utf8") : "";
   if (!/(^|\n)keys\/(\n|$)/.test(curGi)) {
-    writeFileSync(giPath, curGi ? `${curGi.replace(/\n*$/, "\n")}keys/\n` : "debug/\nprovenance/\nkeys/\n");
+    writeFileSync(giPath, curGi ? `${curGi.replace(/\n*$/, "\n")}keys/\n` : "debug/\nprovenance/\nkeys/\npublic/verified.json\n");
   }
 
   keysDoc.keys = Array.isArray(keysDoc.keys) ? keysDoc.keys : [];
@@ -293,8 +293,9 @@ export function runInit(args, deps) {
   mkdirSync(claimsDir, { recursive: true });
 
   // .innsigle-scoped gitignore: debug sidecars (seal --debug-claim),
-  // transcript-derived provenance L2 data, and local private keys stay local.
-  writeFileSync(join(dir, DIR_NAME, ".gitignore"), "debug/\nprovenance/\nkeys/\n");
+  // transcript-derived provenance L2 data, local private keys, and the seal
+  // check results stay local.
+  writeFileSync(join(dir, DIR_NAME, ".gitignore"), "debug/\nprovenance/\nkeys/\npublic/verified.json\n");
 
   const issuerDoc = {
     innsigle_issuer: "1",
@@ -623,6 +624,9 @@ innsigle verify --all              # CI gate
 
 Hugo: mount \`.innsigle/public\` at \`static/.well-known/innsigle\` and use
 \`integrations/hugo/layouts/_partials/innsigle-colophon.html\`.
+
+Hugo and Quarto templates show only seals the last check verified. Run
+\`innsigle verify --all --write-results\` before every site build.
 
 ## Model-by-default and update hygiene
 

@@ -34,6 +34,12 @@
 
 ### Fixed
 
+- **Hugo and Quarto show a seal or a review only when its signature was
+  checked:** run `innsigle verify --all --write-results` before every site
+  build. It writes `.innsigle/public/verified.json`, and the templates show only
+  what that file lists as verified for the claim as it is now. A site that does
+  not add the verify step stops showing seals. Its build prints one line that
+  names the command and does not fail.
 - **`verify <url>` always compares content bytes:** VALID requires the fetched
   bytes to match the signed subject digest. A page that only embeds the seal of
   its source file reports `content_mismatch` (exit 3) and says to verify the
