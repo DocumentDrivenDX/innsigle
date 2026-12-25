@@ -259,8 +259,7 @@ function colophonForSource(file) {
 }
 
 function renderMdFile(file, contentRoot, kind) {
-  const rawBytes = readFileSync(file);
-  const raw = rawBytes.toString("utf8");
+  const raw = readFileSync(file, "utf8");
   const { data, body } = splitFrontmatter(raw);
   const title = data.title || extractH1(body) || file;
   const description = data.description || title;

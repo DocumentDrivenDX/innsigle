@@ -7,8 +7,8 @@
  * endorsed by a human key) → input digest → embedded human review (human role,
  * same digest, unexpired).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { b64url, b64urlDecode, checkKeyStatus, keyEntryIsBound, sha256Hex, signPayload, verifyPayload } from "./crypto.mjs";
 import {
   PATHS,
@@ -48,6 +48,14 @@ function nowIsoDefault() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 const posix = (p) => p.split(sep).join("/");
+const isRootRelativePath = (p) =>
+  typeof p === "string" && p !== "" && !p.startsWith("/") && !p.split("/").includes("..");
+
+/** Posix path of `path` below `root`, or null when it is not inside. */
+function pathInside(root, path) {
+  const rel = posix(relative(root, path));
+  return !isAbsolute(rel) && isRootRelativePath(rel) ? rel : null;
+}
 
 /** @returns {string | null} */
 export function validateDerivationPayload(p) {
@@ -60,9 +68,7 @@ export function validateDerivationPayload(p) {
   if ("colophon" in p) return "derivation claims must not carry a colophon (FR-4a)";
   if (!Array.isArray(p.subjects) || !p.subjects.length) return "at least one output subject required";
   for (const s of p.subjects) {
-    if (typeof s?.path !== "string" || !s.path || s.path.startsWith("/") || s.path.split("/").includes("..")) {
-      return "subject.path must be a tree-relative posix path";
-    }
+    if (!isRootRelativePath(s?.path)) return "subject.path must be a tree-relative posix path";
     if (s.digest?.alg !== "sha256" || !HEX64.test(s.digest?.value || "")) return "subject digest must be sha256 hex";
   }
   const d = p.derivation;
@@ -72,7 +78,7 @@ export function validateDerivationPayload(p) {
   }
   if (!Array.isArray(d.inputs) || !d.inputs.length) return "at least one input required";
   for (const inp of d.inputs) {
-    if (typeof inp?.path !== "string" || !inp.path) return "input.path required";
+    if (!isRootRelativePath(inp?.path)) return "input.path must be a source-root-relative posix path";
     if (inp.digest?.alg !== "sha256" || !HEX64.test(inp.digest?.value || "")) return "input digest must be sha256 hex";
     if (!Array.isArray(inp.reviews)) return "input.reviews must be an array (possibly empty)";
   }
@@ -218,22 +224,30 @@ export function runDerive(args, deps = {}) {
   let missing = 0;
   for (const f of froms) {
     const abs = resolve(f);
-    if (!existsSync(abs)) {
+    const exists = existsSync(abs);
+    const spelled = pathInside(project.repoRoot, abs);
+    const real = exists ? pathInside(realpathSync(project.repoRoot), realpathSync(abs)) : spelled;
+    if (!real) {
+      err(`INVALID: source is outside the project: ${f}`);
+      return 1;
+    }
+    if (!exists) {
       err(`INVALID: source missing: ${f}`);
       return 1;
     }
-    const digest = sha256Hex(readFileSync(abs));
-    const att = readJson(defaultAttestationPath(project.repoRoot, abs, slugOpts(project)));
+    const rel = spelled ?? real;
+    const source = join(project.repoRoot, rel);
+    const digest = sha256Hex(readFileSync(source));
+    const att = readJson(defaultAttestationPath(project.repoRoot, source, slugOpts(project)));
     const list = Array.isArray(att?.reviews) ? att.reviews : [];
     const good = list.filter(
       (review) => checkReview({ review, keysDoc, roles, contentDigest: digest, now }).state === "REVIEWED",
     );
-    const rel = posix(relative(project.repoRoot, abs));
     if (!good.length) {
       missing++;
       log(`warn: ${rel}: no valid current human review to embed`);
     }
-    const id = idKey ? docIdOf(abs, idKey) : undefined;
+    const id = idKey ? docIdOf(source, idKey) : undefined;
     inputs.push({
       path: rel,
       ...(id ? { id } : {}),
@@ -386,7 +400,11 @@ export function runVerifyDerived(args, deps = {}) {
     if (sourceRoot) {
       for (const inp of att.payload.derivation.inputs) {
         const sp = join(resolve(sourceRoot), inp.path);
-        if (!existsSync(sp) || sha256Hex(readFileSync(sp)) !== inp.digest.value) {
+        if (
+          !existsSync(sp) ||
+          !pathInside(realpathSync(sourceRoot), realpathSync(sp)) ||
+          sha256Hex(readFileSync(sp)) !== inp.digest.value
+        ) {
           failures.push({ code: 6, line: `INVALID ${inp.path} (${n}): source_changed` });
           bad = true;
         }

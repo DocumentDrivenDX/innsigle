@@ -35,6 +35,27 @@ async function sha256Bytes(bytes) {
   return new Uint8Array(digest);
 }
 
+// Same rules as validateColophonPayload (src/colophon-claim.mjs).
+function colophonProblem(p) {
+  if (!p || typeof p !== "object") return "payload not an object";
+  if (p.innsigle !== "1") return "innsigle must be \"1\"";
+  if (p.type !== "https://innsigle.dev/claim/colophon/v1") return "type must be the colophon claim type";
+  const keyUrl = p.issuer?.key_url;
+  if (typeof keyUrl !== "string" || !URL.canParse(keyUrl)) return "issuer.key_url must be absolute URL";
+  if (!["https:", "http:", "file:"].includes(new URL(keyUrl).protocol)) {
+    return "issuer.key_url scheme must be https (or http/file for tests)";
+  }
+  const d = p.subjects?.[0]?.digest;
+  if (d?.alg !== "sha256" || typeof d.value !== "string" || !/^[0-9a-f]{64}$/.test(d.value)) {
+    return "subject digest must be sha256 hex";
+  }
+  if (!p.colophon || typeof p.colophon !== "object") return "colophon object missing";
+  if (!["model-primary", "human-authored", "mixed"].includes(p.colophon.composition)) {
+    return "colophon.composition must be one of: model-primary, human-authored, mixed";
+  }
+  return null;
+}
+
 const REVIEW_TYPE = "https://innsigle.dev/claim/review/v1";
 const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
@@ -64,11 +85,11 @@ async function checkSigned({ payload, sigBlock, keysDoc, contentHash }) {
     return { ok: false, reason: `retired_key: retired at ${key.retired_at}` };
   }
 
-  const subject = payload.subjects?.[0];
-  if (contentHash && subject?.digest?.value !== contentHash) {
+  const subject = payload.subjects[0];
+  if (contentHash && subject.digest.value !== contentHash) {
     return {
       ok: false,
-      reason: `content_mismatch: expected ${subject?.digest?.value || "?"} got ${contentHash}`,
+      reason: `content_mismatch: expected ${subject.digest.value} got ${contentHash}`,
     };
   }
 
@@ -172,8 +193,10 @@ async function checkReviewInBrowser(review, keysDoc, contentHash) {
 
 async function verifyAttestationInBrowser({ attestation, keysDoc, contentBytes }) {
   const payload = attestation?.payload;
-  if (!payload?.innsigle || !Array.isArray(attestation?.signatures) || !attestation.signatures.length) {
-    return { ok: false, reason: "schema: missing payload or signatures" };
+  const problem = colophonProblem(payload);
+  if (problem) return { ok: false, reason: `schema: ${problem}` };
+  if (!Array.isArray(attestation.signatures) || !attestation.signatures.length) {
+    return { ok: false, reason: "schema: missing signatures" };
   }
   const sigBlock = attestation.signatures[0];
   const contentHash = toHex(await sha256Bytes(contentBytes));

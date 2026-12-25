@@ -59,7 +59,7 @@
             "type": "object",
             "required": ["path", "digest", "reviews"],
             "properties": {
-              "path": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1, "description": "Source-root-relative posix path; no leading slash, no .." },
               "id": { "type": "string" },
               "digest": {
                 "type": "object",

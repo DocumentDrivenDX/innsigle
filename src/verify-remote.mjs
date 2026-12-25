@@ -10,7 +10,8 @@
  *   `key-endorsement` edges (ADR-003 D5, default maxDepth=3, cycle-safe).
  */
 import { readFileSync } from "node:fs";
-import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, verifyPayload } from "./crypto.mjs";
+import { validateColophonPayload } from "./colophon-claim.mjs";
+import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import { ENDORSEMENT_TYPE, loadEndorsements } from "./review.mjs";
 
 export function isHttpUrl(value) {
@@ -208,8 +209,33 @@ export function candidateAttestationUrls(pageUrl) {
 }
 
 /**
+ * The first well-known attestation that is a colophon claim for these bytes,
+ * else the first well-formed one (so verification reports why it fails), else
+ * null. Signatures are checked by the caller.
+ */
+async function discoverWellKnownAttestation(pageUrl, contentBytes, fetchImpl) {
+  const digest = sha256Hex(contentBytes);
+  let fallback = null;
+  for (const candidate of candidateAttestationUrls(pageUrl)) {
+    let att;
+    try {
+      att = await fetchJson(candidate, { fetchImpl });
+    } catch {
+      continue;
+    }
+    const payload = att?.payload;
+    if (!payload || typeof payload !== "object") continue;
+    if (!Array.isArray(att.signatures) || !att.signatures.length) continue;
+    if (!validateColophonPayload(payload) && payload.subjects[0].digest.value === digest) return att;
+    fallback ??= att;
+  }
+  return fallback;
+}
+
+/**
  * Load content bytes, attestation JSON, and keys JSON when one or more inputs
- * are remote http(s) URLs (or `--fetch-keys` is set).
+ * are remote http(s) URLs (or `--fetch-keys` is set). Keys are not loaded
+ * (`keysDoc` is null) when the payload is not a well-formed colophon claim.
  *
  * @param {{
  *   contentArg?: string,
@@ -221,7 +247,7 @@ export function candidateAttestationUrls(pageUrl) {
  * @returns {Promise<{
  *   contentBytes: Buffer,
  *   attestation: object,
- *   keysDoc: object,
+ *   keysDoc: object | null,
  *   embeddedSourceSeal?: boolean,
  * }>}
  */
@@ -241,17 +267,9 @@ export async function loadRemoteVerifyInputs(opts) {
       ? await fetchJson(attArg, { fetchImpl })
       : JSON.parse(readFileSync(attArg, "utf8"));
   } else if (isHttpUrl(contentArg)) {
-    // Try well-known attestation URLs first (exact bytes match, e.g. live sample),
-    // then fall back to embedded <script type="application/innsigle+json">.
-    for (const candidate of candidateAttestationUrls(contentArg)) {
-      try {
-        attestation = await fetchJson(candidate, { fetchImpl });
-        if (attestation?.payload && attestation?.signatures) break;
-        attestation = null;
-      } catch {
-        /* try next candidate */
-      }
-    }
+    // The embedded <script type="application/innsigle+json"> seal skips the page
+    // digest check, so it is used only when no well-formed well-known claim exists.
+    attestation = await discoverWellKnownAttestation(contentArg, contentBytes, fetchImpl);
     if (!attestation) {
       const embedded = extractEmbeddedAttestation(contentBytes.toString("utf8"));
       if (embedded) {
@@ -269,15 +287,18 @@ export async function loadRemoteVerifyInputs(opts) {
   }
 
   let keysDoc = null;
+  if (validateColophonPayload(attestation?.payload)) {
+    return { contentBytes, attestation, keysDoc, embeddedSourceSeal };
+  }
   if (keysArg) {
     keysDoc = isHttpUrl(keysArg)
       ? await fetchJson(keysArg, { fetchImpl })
       : JSON.parse(readFileSync(keysArg, "utf8"));
   } else if (isHttpUrl(contentArg) || isHttpUrl(attArg) || fetchKeys) {
-    const keyUrl = attestation?.payload?.issuer?.key_url;
-    if (!keyUrl || !isHttpUrl(keyUrl)) {
+    const keyUrl = attestation.payload.issuer.key_url;
+    if (!isHttpUrl(keyUrl)) {
       throw new Error(
-        `cannot fetch issuer keys: payload.issuer.key_url is not an http(s) URL (${keyUrl || "missing"})`,
+        `cannot fetch issuer keys: payload.issuer.key_url is not an http(s) URL (${keyUrl})`,
       );
     }
     keysDoc = await fetchJson(keyUrl, { fetchImpl });

@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { sha256Hex } from "./crypto.mjs";
 import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
 import { reviewStateOf, rolesForProject } from "./review.mjs";
-import { checkAttestation } from "./status.mjs";
+import { checkColophonAttestation } from "./status.mjs";
 
 function isObjectList(value) {
   return Array.isArray(value) && value.every((v) => v && typeof v === "object");
@@ -53,7 +53,7 @@ export function loadPageSeal(sourcePath, { project = loadProject(), now = Date.n
   if (!isObjectList(keysDoc?.keys) || !isObjectList(keysDoc.endorsements ?? [])) return refuse("unreadable_keys");
   let check;
   try {
-    check = checkAttestation({ attestation, keysDoc, contentBytes });
+    check = checkColophonAttestation({ attestation, keysDoc, contentBytes });
   } catch {
     return refuse("unreadable_keys");
   }

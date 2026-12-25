@@ -203,53 +203,61 @@ describe("one claim file per document", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("--stale reports a clash between the candidate sources of an ambiguous legacy claim", () => {
-    const { repo, env, attPath } = setupReviewed("clash-ambiguous");
-    const legacy = join(dirname(attPath), "b.attestation.json");
-    const att = JSON.parse(readFileSync(attPath, "utf8"));
-    delete att.payload.subjects[0].uri;
-    rmSync(attPath);
-    writeFileSync(legacy, JSON.stringify(att));
-    mkdirSync(join(repo, "docs-a"));
-    writeFileSync(join(repo, "docs-a/b.md"), "# sibling\n");
+  it("a claim that may belong to a canonical or a legacy-named document is never rewritten", () => {
+    const { repo, env, attPath, before } = setupReviewed("clash-uncertain");
+    // docs/a/b.md maps to docs-a-b-md, which is also the legacy name of docs-a-b-md.txt.
+    writeFileSync(join(repo, "docs-a-b-md.txt"), "text\n");
     writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    const att = JSON.parse(before);
+    delete att.payload.subjects[0].uri;
+    const uncertain = JSON.stringify(att);
+    writeFileSync(attPath, uncertain);
+    let r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /INVALID: AMBIGUOUS claim docs-a-b-md\.attestation\.json .*docs\/a\/b\.md, docs-a-b-md\.txt/);
+    assert.equal(readFileSync(attPath, "utf8"), uncertain);
+
+    r = run(["seal", "docs/a/b.md"], { cwd: repo, env });
+    assert.equal(r.status, 5, r.stderr);
+    assert.match(r.stderr, /INVALID: docs\/a\/b\.md: .*docs-a-b-md\.txt/);
+    assert.equal(readFileSync(attPath, "utf8"), uncertain);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("--stale leaves a legacy-named claim whose uri and digest point at different documents", () => {
+    const { repo, env, attPath, before } = setupReviewed("clash-evidence");
+    const legacy = join(dirname(attPath), "b.attestation.json");
+    renameSync(attPath, legacy);
+    renameSync(join(repo, "docs/a/b.md"), join(repo, "docs/b.md"));
+    writeFileSync(join(repo, "docs/a/b.md"), "# replacement\n");
     const r = run(["seal", "--stale"], { cwd: repo, env });
     assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /warn: skipping AMBIGUOUS claim b\.attestation\.json/);
-    assert.match(r.stderr, /INVALID: docs-a\/b\.md: .*docs\/a\/b\.md/);
-    assert.equal(readFileSync(legacy, "utf8"), JSON.stringify(att));
+    assert.match(r.stderr, /INVALID: AMBIGUOUS claim b\.attestation\.json .*docs\/a\/b\.md, docs\/b\.md/);
+    assert.equal(readFileSync(legacy, "utf8"), before);
     assert.equal(existsSync(attPath), false);
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("--stale checks ambiguous sources outside content_globs against sealed documents only", () => {
-    const { repo, env, attPath, before } = setupReviewed("clash-outside");
+  it("a file outside content_globs with the same claim name does not block an explicit reseal", () => {
+    const { repo, env } = setupRepo("clash-outside");
     const configPath = join(repo, ".innsigle/config.json");
     const config = JSON.parse(readFileSync(configPath, "utf8"));
     writeFileSync(configPath, JSON.stringify({ ...config, content_root: "docs", content_globs: ["docs/*.md"] }));
-    const att = JSON.parse(before);
-    delete att.payload.subjects[0].uri;
-    rmSync(attPath);
-    const claims = dirname(attPath);
-
+    const attPath = join(repo, ".innsigle/public/claims/README-md.attestation.json");
+    mkdirSync(join(repo, "docs"));
     writeFileSync(join(repo, "README.md"), "# root\n");
     writeFileSync(join(repo, "docs/README.md"), "# docs\n");
-    writeFileSync(join(claims, "README-md.attestation.json"), JSON.stringify(att));
-    writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
-    let r = run(["seal", "--stale"], { cwd: repo, env });
+    let r = run(["seal", "docs/README.md"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /warn: skipping AMBIGUOUS claim README-md\.attestation\.json/);
-
-    mkdirSync(join(repo, "a"));
-    writeFileSync(join(repo, "a/b.md"), "# sibling\n");
-    r = run(["seal", "a/b.md"], { cwd: repo, env });
-    assert.equal(r.status, 0, r.stderr);
-    const legacy = join(claims, "b.attestation.json");
-    writeFileSync(legacy, JSON.stringify(att));
+    const before = readFileSync(attPath, "utf8");
+    writeFileSync(join(repo, "docs/README.md"), "# docs, edited\n");
     r = run(["seal", "--stale"], { cwd: repo, env });
     assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /INVALID: docs\/a\/b\.md: claim name a-b-md is also used by a\/b\.md/);
-    assert.equal(readFileSync(legacy, "utf8"), JSON.stringify(att));
+    assert.match(r.stderr, /INVALID: AMBIGUOUS claim README-md\.attestation\.json .*README\.md, docs\/README\.md/);
+    assert.equal(readFileSync(attPath, "utf8"), before);
+    r = run(["seal", "docs/README.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.notEqual(readFileSync(attPath, "utf8"), before);
     rmSync(repo, { recursive: true, force: true });
   });
 

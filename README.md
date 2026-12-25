@@ -281,6 +281,10 @@ Verify a live URL directly (discovers the attestation and fetches the signed `is
 innsigle verify https://documentdrivendx.github.io/innsigle/sample/
 ```
 
+A pin is only a fingerprint: when the pinned key published its endorsement of the
+issuer elsewhere, save that `*.attestation.json` file to a directory and pass
+`--endorsements-dir <dir>` with `--pin`.
+
 Remote fetches are bounded: each document is capped at 16 MiB, and redirects
 are followed manually for up to 5 hops on any host. Redirects that loop past
 the hop limit, downgrade https to http, or leave the http(s) schemes are
@@ -300,11 +304,14 @@ bun src/cli.mjs verify \
 Use the reusable composite action (`action.yml`) in CI:
 
 ```yaml
-- uses: DocumentDrivenDX/innsigle@main
+- uses: DocumentDrivenDX/innsigle@<commit-sha>
   with:
     mode: verify # verify | seal-build | verify-derived
     require-review: "false"
 ```
+
+The ref selects the CLI version: use a full commit SHA, or a release tag that
+contains `action.yml`.
 
 ## Docs
 

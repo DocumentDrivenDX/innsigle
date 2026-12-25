@@ -28,8 +28,9 @@
   and `sync`), plus expanded secret redaction (`sk-ant-*`, `sk-proj-*`,
   `github_pat_*`, `gho_*`, `xox*`, `AIza*`, JWTs, Windows user paths).
 - **Ecosystem integrations:** Reusable composite GitHub Action (`action.yml`),
-  Astro and Eleventy/VitePress integration templates, and 256px PNG social mark
-  assets (`docs/sample/assets/marks/innsigle-*.png`).
+  which runs the CLI shipped at the ref named in `uses:`; Astro and
+  Eleventy/VitePress integration templates; and 256px PNG social mark assets
+  (`docs/sample/assets/marks/innsigle-*.png`).
 
 ### Fixed
 
@@ -46,7 +47,9 @@
 - **One claim file per document:** `seal` and `seal --all` exit 5 before signing
   when two documents map to the same claim file name, and `seal --stale` reports
   the clash and leaves that claim as it is. Rename one of them or configure
-  `attestation_key.frontmatter`. Claim file names do not change.
+  `attestation_key.frontmatter`. Claim file names do not change. A claim that
+  may belong to more than one document is `AMBIGUOUS`: `seal --stale` names the
+  candidates, exits non-zero and never rewrites it.
   When `seal --stale` moves a legacy-named claim to its current name, the
   document's reviews move with it.
 - **The browser verifier checks each review:** a reviewer is named, with the
@@ -56,6 +59,17 @@
   Astro integrations show a colophon only when signature, key status and source
   bytes verify (`loadPageSeal` in `src/page-seal.mjs`), and list only reviews
   that verify. The Astro component now needs the `innsigle` package installed.
+- **One colophon-claim schema check everywhere:** `verify`, `verify --all`,
+  `seal` and the browser verifier require `innsigle: "1"`, the colophon claim
+  type, an absolute `issuer.key_url`, a sha256 subject digest and a known
+  `colophon.composition` before reporting a claim as valid.
+- **Remote attestation discovery** picks the first well-known claim that is well
+  formed and names the fetched page's bytes. If none matches, `verify` reports
+  why the first signed one fails.
+- **Derivation input paths stay inside the source root:** `inputs[].path`
+  follows the same rule as `subjects[].path`, `verify --derived --source-root`
+  resolves symlinks before reading a source, and `derive` refuses a `--from`
+  whose resolved path is outside the project.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's
@@ -86,6 +100,9 @@
   text promising keys survive. It now refreshes editable metadata only
   (`issuer.name`, `issuer.key_url`); minting a replacement key is done with
   `innsigle keys rotate`.
+- **The `--pin` refusal names `--endorsements-dir`:** when the issuer is not
+  recognized, the message says how to supply endorsements, and the verify
+  documentation says where the CLI reads them from.
 
 - **Rotation, build enrollment, and refresh edge cases:** `config.json` and
   `keys.json` are replaced atomically on rotation and a failed rollback is

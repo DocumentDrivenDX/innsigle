@@ -124,7 +124,7 @@ describe("loadPageSeal", () => {
     writeFileSync(source, "# edited\n");
     assertRefused("content_mismatch");
     warnings = [];
-    writeClaim({ payload: { innsigle: "1" }, signatures: [null] });
+    writeClaim({ ...claim(), signatures: [null] });
     assertRefused("schema");
   });
 });

@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
-import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
+import { attestationSlug, guessContentUri, loadProject, slugOpts } from "./config.mjs";
+import { validateColophonPayload } from "./colophon-claim.mjs";
 import { validateHumanInput } from "./provenance/index.mjs";
 import {
   annotateReviews,
@@ -20,7 +21,7 @@ const SKIP_DIRS = new Set([".git", "node_modules", ".innsigle"]);
  */
 export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   const payload = attestation?.payload;
-  if (!payload?.innsigle || !attestation?.signatures?.[0]) {
+  if (!payload?.innsigle || !Array.isArray(attestation.signatures) || !attestation.signatures[0]) {
     return { ok: false, reason: "schema" };
   }
   const sigBlock = attestation.signatures[0];
@@ -61,6 +62,16 @@ export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   }
   if (!ok) return { ok: false, reason: "bad_signature" };
   return keyStatus.note ? { ok: true, note: keyStatus.note } : { ok: true };
+}
+
+/**
+ * checkAttestation for a colophon claim: its schema must hold first.
+ * @param {{ attestation: object, keysDoc: object, contentBytes?: Buffer }} p
+ * @returns {{ ok: boolean, reason?: string, note?: string }}
+ */
+export function checkColophonAttestation(p) {
+  const problem = validateColophonPayload(p.attestation?.payload);
+  return problem ? { ok: false, reason: `schema: ${problem}` } : checkAttestation(p);
 }
 
 /**
@@ -141,28 +152,35 @@ function legacyBase(relPath) {
   return basename(relPath).replace(/\.[^.]+$/, "") || "content";
 }
 
-/** Try to invert the slug via the subject uri path (A1). */
-function sourceFromUri(repoRoot, uri, claimName, slugOf) {
-  if (!uri) return null;
-  let path;
-  try {
-    path = decodeURIComponent(new URL(uri).pathname);
-  } catch {
-    return null;
+/** Whether a posix-relative path is project content: every file is when no content_globs are configured. */
+export function inContentGlobs(project, rel) {
+  const globs = project.config?.content_globs;
+  return !Array.isArray(globs) || !globs.length || globs.some((g) => globToRegExp(g).test(rel));
+}
+
+/**
+ * The files a claim named `name` may belong to. Its signed uri and its digest
+ * narrow the files that map to the name; when they point at different files,
+ * or leave several, the claim is AMBIGUOUS.
+ */
+function resolveSource(project, { uri, digest }, named, bySlugName) {
+  const abs = (rel) => join(project.repoRoot, rel);
+  const byUri = uri ? named.filter((rel) => guessContentUri(project.config, project.repoRoot, abs(rel)) === uri) : [];
+  const byDigest = named.filter((rel) => fileDigest(abs(rel)) === digest.value);
+  const valid = byUri.length ? byDigest.filter((rel) => byUri.includes(rel)) : byDigest;
+  const pick = (rels) => rels.find((rel) => inContentGlobs(project, rel)) ?? rels[0];
+  if (valid.length) return { state: "VALID", source: pick(valid), digestMatches: byDigest };
+  const candidates = byUri.length && !byDigest.length ? byUri : named;
+  const oneFile = new Set(candidates.map((rel) => realpathSync(abs(rel)))).size === 1;
+  // A legacy basename alone does not identify a document.
+  if (oneFile && (byUri.length || bySlugName.includes(candidates[0]))) {
+    return { state: "STALE", source: pick(candidates), digestMatches: byDigest };
   }
-  if (path.endsWith("/")) path += "index.html";
-  path = path.replace(/^\/+/, "");
-  if (!path) return null;
-  const candidates = [path, `public/${path}`, `_site/${path}`, `dist/${path}`, `site/${path}`];
-  for (const rel of candidates) {
-    if (!existsSync(join(repoRoot, rel))) continue;
-    if (slugOf(rel) === claimName || legacyBase(rel) === claimName) return rel;
-  }
-  return null;
+  return { state: "AMBIGUOUS", source: null, candidates, digestMatches: byDigest };
 }
 
 /** SHA-256 hex of a file's bytes, or null when it cannot be read. */
-export function fileDigest(path) {
+function fileDigest(path) {
   try {
     return sha256Hex(readFileSync(path));
   } catch {
@@ -171,42 +189,32 @@ export function fileDigest(path) {
 }
 
 /**
- * Repo files grouped by the claim name (attestation slug) each one seals to.
- * @param {ReturnType<typeof loadProject>} project
- * @param {string[]} [files] posix-relative paths
- * @returns {Map<string, string[]>}
- */
-export function groupBySlug(project, files = listRepoFiles(project.repoRoot)) {
-  const bySlug = new Map();
-  for (const rel of files) {
-    const slug = attestationSlug(project.repoRoot, join(project.repoRoot, rel), slugOpts(project));
-    if (!bySlug.has(slug)) bySlug.set(slug, []);
-    bySlug.get(slug).push(rel);
-  }
-  return bySlug;
-}
-
-/**
  * Scan .innsigle/public/claims/*.attestation.json and map each subject back
  * to a source file. States: VALID | STALE | ORPHAN | AMBIGUOUS (plus INVALID
- * for unparsable claim files). AMBIGUOUS means several files share the claim's
- * slug/legacy key and none matches the claim digest — never resolved by guess.
+ * for unparsable claim files). AMBIGUOUS means it is not certain which file the
+ * claim belongs to — never resolved by guess; `candidates` lists them.
+ * `digestMatches` lists the files whose bytes the claim covers, and `bySlug`
+ * groups the repo files by claim name.
+ * `attestation` is undefined only for a file that is not JSON.
  * Also lists UNSEALED files for config.content_globs.
  *
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
- *   attestation: object | null, state: string, source: string | null }>,
+ *   attestation: any, state: string, source: string | null, candidates?: string[],
+ *   digestMatches?: string[] }>,
  *   unsealed: string[], bySlug: Map<string, string[]> }}
  */
 export function collectStatus(project) {
   const { repoRoot, claimsDir } = project;
   const files = listRepoFiles(repoRoot);
-  const slugOf = (rel) => attestationSlug(repoRoot, join(repoRoot, rel), slugOpts(project));
   // Multi-candidate maps: slugs and legacy basenames can collide across
   // distinct files, so keep every candidate and disambiguate per claim.
-  const slugCandidates = groupBySlug(project, files);
+  const bySlug = new Map();
   const legacyCandidates = new Map();
   for (const rel of files) {
+    const slug = attestationSlug(repoRoot, join(repoRoot, rel), slugOpts(project));
+    if (!bySlug.has(slug)) bySlug.set(slug, []);
+    bySlug.get(slug).push(rel);
     const base = legacyBase(rel);
     if (!legacyCandidates.has(base)) legacyCandidates.set(base, []);
     legacyCandidates.get(base).push(rel);
@@ -221,64 +229,25 @@ export function collectStatus(project) {
   for (const fname of fnames) {
     const name = fname.slice(0, -".attestation.json".length);
     const claimPath = join(claimsDir, fname);
-    let attestation = null;
+    let attestation;
     try {
       attestation = JSON.parse(readFileSync(claimPath, "utf8"));
     } catch {
-      attestation = null;
+      attestation = undefined;
     }
     if (!attestation?.payload?.subjects?.[0]?.digest?.value) {
       entries.push({ name, fname, claimPath, attestation, state: "INVALID", source: null });
       continue;
     }
-    const uri = attestation.payload.subjects[0].uri;
-    const claimDigest = attestation.payload.subjects[0].digest.value;
-    // Candidate sources, in preference order: explicit uri mapping, then the
-    // canonical slug key, then the legacy basename key.
-    const uriSource = sourceFromUri(repoRoot, uri, name, slugOf);
-    let keyKind = null;
-    let candidates = [];
-    if (uriSource) {
-      keyKind = "uri";
-      candidates = [uriSource];
-    } else if (slugCandidates.has(name)) {
-      keyKind = "slug";
-      candidates = slugCandidates.get(name);
-    } else if (legacyCandidates.has(name)) {
-      keyKind = "legacy";
-      candidates = legacyCandidates.get(name);
-    }
-    if (!candidates.length) {
+    const slugNamed = bySlug.get(name) || [];
+    const named = [...new Set([...slugNamed, ...(legacyCandidates.get(name) || [])])];
+    if (!named.length) {
       entries.push({ name, fname, claimPath, attestation, state: "ORPHAN", source: null });
       continue;
     }
-    // A claim resolves to a file only when the digest confirms it, or when
-    // the mapping is unambiguous. Never guess among colliding candidates.
-    const digestMatches = candidates.filter((rel) => fileDigest(join(repoRoot, rel)) === claimDigest);
-    if (digestMatches.length) {
-      entries.push({
-        name, fname, claimPath, attestation, state: "VALID", source: digestMatches[0],
-      });
-      continue;
-    }
-    const single = candidates.length === 1 ? candidates[0] : null;
-    const staleSource =
-      keyKind === "uri"
-        ? candidates[0]
-        : keyKind === "slug"
-          ? single
-          : single && slugOf(single) === name // legacy key: require slug confirmation
-            ? single
-            : null;
-    if (staleSource) {
-      entries.push({
-        name, fname, claimPath, attestation, state: "STALE", source: staleSource,
-      });
-      continue;
-    }
     entries.push({
-      name, fname, claimPath, attestation, state: "AMBIGUOUS", source: null,
-      candidates: [...candidates],
+      name, fname, claimPath, attestation,
+      ...resolveSource(project, attestation.payload.subjects[0], named, slugNamed),
     });
   }
 
@@ -292,7 +261,7 @@ export function collectStatus(project) {
       if (regexes.some((re) => re.test(rel))) unsealed.push(rel);
     }
   }
-  return { entries, unsealed, bySlug: slugCandidates };
+  return { entries, unsealed, bySlug };
 }
 
 function nowIsoDefault() {
@@ -389,7 +358,10 @@ export function runVerifyAll(args, deps = {}) {
   let reviewFailures = 0;
   for (const e of entries) {
     let state = e.state;
-    if (state === "VALID") {
+    const problem = e.attestation !== undefined && validateColophonPayload(e.attestation?.payload);
+    if (problem) {
+      state = `INVALID(schema: ${problem})`;
+    } else if (state === "VALID") {
       const contentBytes = readFileSync(join(project.repoRoot, e.source));
       const check = checkAttestation({ attestation: e.attestation, keysDoc, contentBytes });
       if (!check.ok) state = `INVALID(${check.reason})`;

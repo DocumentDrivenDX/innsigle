@@ -25,8 +25,9 @@ import {
   slugOpts,
   validateConfig,
 } from "./config.mjs";
+import { COLOPHON_TYPE } from "./colophon-claim.mjs";
 import { proposeColo, syncProvenance, validateHumanInput } from "./provenance/index.mjs";
-import { checkAttestation, collectStatus, fileDigest, filesMatchingGlobs, globToRegExp, groupBySlug } from "./status.mjs";
+import { checkColophonAttestation, collectStatus, filesMatchingGlobs, inContentGlobs } from "./status.mjs";
 import { carryOver, confirmTTY } from "./review.mjs";
 import { attachEvidence, evidenceLines } from "./evidence.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
@@ -133,10 +134,10 @@ function resolveColophon(args, project, contentPath) {
   return structuredClone(EXAMPLE_COLO[kind]);
 }
 
-/** The payload of the claim being replaced, if it can be read. */
-function previousPayload(path) {
+/** The colophon of the claim being replaced, if it can be read. */
+function previousColophon(path) {
   try {
-    return JSON.parse(readFileSync(path, "utf8")).payload;
+    return JSON.parse(readFileSync(path, "utf8")).payload.colophon;
   } catch {
     return undefined;
   }
@@ -162,7 +163,7 @@ function issuerFromProject(project, err) {
 function buildClaim({ issuer, uri, digestHex, colophon, nowIso }) {
   return {
     innsigle: "1",
-    type: "https://innsigle.dev/claim/colophon/v1",
+    type: COLOPHON_TYPE,
     issued_at: nowIso(),
     issuer: {
       id: issuer.id,
@@ -203,7 +204,7 @@ function signAttestation(claim, privateKeyPem, nowIso) {
  * own. With `explicitOut` the default claim path is not used, so only an id
  * shared among content_globs counts. Returns a problem string or null.
  */
-function claimNameProblem(project, abs, rel, bySlug, explicitOut = false) {
+function claimNameProblem(project, abs, rel, status, explicitOut = false) {
   const keyPath = project.config?.attestation_key?.frontmatter;
   const id = keyPath && docIdOf(abs, keyPath);
   if (keyPath) {
@@ -212,48 +213,36 @@ function claimNameProblem(project, abs, rel, bySlug, explicitOut = false) {
       return `${rel}: ${keyPath} ${JSON.stringify(id)} must match ${DOC_ID_PATTERN} (lowercase, [a-z0-9._-])`;
     }
   }
-  if (!explicitOut) return slugClash(project, abs, rel, bySlug);
+  if (!explicitOut) return slugClash(project, abs, rel, status);
   if (!keyPath || !project.config.content_globs?.length) return null;
   const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
-  const clash = othersNamed(project, abs, slug, bySlug).filter(
+  const clash = othersOf(project, abs, status.bySlug.get(slug) || []).filter(
     (r) => inContentGlobs(project, r) && docIdOf(join(project.repoRoot, r), keyPath) === id,
   );
   return clash.length ? `${rel}: ${keyPath} ${JSON.stringify(id)} is also used by ${clash.join(", ")}` : null;
 }
 
-function othersNamed(project, abs, slug, bySlug) {
+function othersOf(project, abs, rels) {
   const self = realpathSync(abs);
-  return (bySlug.get(slug) || []).filter((r) => realpathSync(join(project.repoRoot, r)) !== self);
-}
-
-function inContentGlobs(project, rel) {
-  const globs = project.config.content_globs;
-  return !Array.isArray(globs) || !globs.length || globs.some((g) => globToRegExp(g).test(rel));
+  return rels.filter((r) => realpathSync(join(project.repoRoot, r)) !== self);
 }
 
 /**
- * Problem string when another document seals to the same claim name: one that
- * is project content, or whose current bytes the claim already there covers.
- * With `candidate`, `rel` is only a possible source of a claim: outside
- * content_globs it clashes only with a document sealed under the name.
+ * Problem string when another document has the same claim name: one that is
+ * project content, or one the claim already stored there covers, belongs to,
+ * or may belong to under its legacy name.
  */
-function slugClash(project, abs, rel, bySlug, candidate = false) {
+function slugClash(project, abs, rel, { bySlug, entries }) {
   const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
-  const others = othersNamed(project, abs, slug, bySlug);
-  if (!others.length) return null;
-  const stored = previousPayload(join(project.claimsDir, `${slug}.attestation.json`));
-  const sealed = stored?.subjects?.[0]?.digest?.value;
-  const contentCounts = !candidate || inContentGlobs(project, rel);
-  const clash = others.filter(
-    (r) => (contentCounts && inContentGlobs(project, r)) || fileDigest(join(project.repoRoot, r)) === sealed,
-  );
+  const held = entries.find((e) => e.claimPath === join(project.claimsDir, `${slug}.attestation.json`));
+  const sameName = bySlug.get(slug) || [];
+  const content = sameName.filter((r) => inContentGlobs(project, r));
+  const owners = held?.source ? [held.source] : (held?.candidates || []).filter((r) => !sameName.includes(r));
+  const clash = othersOf(project, abs, [...new Set([...content, ...(held?.digestMatches || []), ...owners])]);
   if (!clash.length) return null;
-  return `${rel}: claim name ${slug} is also used by ${clash.join(", ")}; ${nameFix(project)}`;
-}
-
-function nameFix(project) {
   const keyPath = project.config?.attestation_key?.frontmatter;
-  return keyPath ? `give each document its own ${keyPath}` : "rename one or configure attestation_key.frontmatter";
+  const fix = keyPath ? `give each document its own ${keyPath}` : "rename one or configure attestation_key.frontmatter";
+  return `${rel}: claim name ${slug} is also used by ${clash.join(", ")}; ${fix}`;
 }
 
 function loadKeysDoc(project) {
@@ -305,7 +294,7 @@ function writeVerified({ outPath, attestation, project, contentBytes }) {
   let check;
   try {
     const written = JSON.parse(readFileSync(tmpPath, "utf8"));
-    check = checkAttestation({ attestation: written, keysDoc, contentBytes });
+    check = checkColophonAttestation({ attestation: written, keysDoc, contentBytes });
   } catch {
     check = { ok: false, reason: "unreadable written attestation" };
   }
@@ -340,26 +329,22 @@ function runSealStale(args, deps) {
   const issuer = issuerFromProject(project, err);
   if (!issuer) return 5;
 
-  const { entries, bySlug } = collectStatus(project);
+  const status = collectStatus(project);
+  const { entries, bySlug } = status;
   let failures = 0;
-  // AMBIGUOUS claims (colliding slug/legacy keys, no digest match) are never
-  // resealed: signing would risk asserting the wrong file's provenance and
-  // deleting the correct claim (F1). Skip with a warning; resolve manually.
+  // It is not certain which document an AMBIGUOUS claim belongs to: resealing
+  // could assert the wrong file's provenance or delete the correct claim (F1).
   // A shared claim name is reported whatever the state of the claim; STALE
   // claims are checked below, just before each one is written.
   for (const e of entries) {
     if (e.state === "STALE") continue;
     if (e.state === "AMBIGUOUS") {
-      const cands = (e.candidates || []).join(", ");
-      log(
-        `warn: skipping AMBIGUOUS claim ${e.fname}: multiple candidate sources` +
-          (cands ? ` (${cands})` : "") +
-          " and none matches the claim digest — not resealing, not deleting",
-      );
+      err(`INVALID: AMBIGUOUS claim ${e.fname} left unchanged: it may belong to ${e.candidates.join(", ")}`);
+      failures++;
+      continue;
     }
-    const sources = e.source ? [e.source] : e.candidates || bySlug.get(e.name) || [];
-    const clash = sources
-      .map((r) => slugClash(project, join(project.repoRoot, r), r, bySlug, !e.source))
+    const clash = (e.source ? [e.source] : bySlug.get(e.name) || [])
+      .map((r) => slugClash(project, join(project.repoRoot, r), r, status))
       .find(Boolean);
     if (clash) {
       err(`INVALID: ${clash}`);
@@ -375,12 +360,10 @@ function runSealStale(args, deps) {
   for (const e of stale) {
     const srcAbs = join(project.repoRoot, e.source);
     const outPath = defaultAttestationPath(project.repoRoot, srcAbs, slugOpts(project));
-    // A legacy-named claim moves to outPath, which may hold another document's claim.
-    const holder = entries.find((x) => x.claimPath === outPath && x.source !== e.source);
+    const unreadable = entries.find((x) => x.claimPath === outPath && x.state === "INVALID");
     const clash =
-      slugClash(project, srcAbs, e.source, bySlug) ||
-      (holder &&
-        `${e.source}: ${basename(outPath)} already holds the claim of ${holder.source || "another document"}; ${nameFix(project)}`);
+      slugClash(project, srcAbs, e.source, status) ||
+      (unreadable && `${e.source}: cannot read the claim already at ${unreadable.fname}`);
     if (clash) {
       err(`INVALID: ${clash}`);
       failures++;
@@ -463,9 +446,9 @@ function runSealAll(args, deps) {
     err("INVALID: content_globs matched no files");
     return 5;
   }
-  const bySlug = groupBySlug(project);
+  const status = collectStatus(project);
   const nameProblems = files
-    .map((rel) => claimNameProblem(project, join(project.repoRoot, rel), rel, bySlug))
+    .map((rel) => claimNameProblem(project, join(project.repoRoot, rel), rel, status))
     .filter(Boolean);
   if (nameProblems.length) {
     for (const problem of nameProblems) err(`INVALID: ${problem}`);
@@ -569,7 +552,7 @@ function runSealAll(args, deps) {
       );
       return 5;
     }
-    const previous = existsSync(outPath) ? previousPayload(outPath)?.colophon : undefined;
+    const previous = existsSync(outPath) ? previousColophon(outPath) : undefined;
     if (previous?.evidence) {
       let sameContent = false;
       try {
@@ -592,7 +575,7 @@ function runSealAll(args, deps) {
           prev?.payload?.subjects?.[0]?.digest?.value === digestHex &&
           prev?.payload?.colophon?.composition === kind &&
           (!sidecarColo || jcs(prev?.payload?.colophon ?? null) === jcs({ ...sidecarColo, schema_version: "1" })) &&
-          (!keysDocForCheck || checkAttestation({ attestation: prev, keysDoc: keysDocForCheck, contentBytes }).ok)
+          (!keysDocForCheck || checkColophonAttestation({ attestation: prev, keysDoc: keysDocForCheck, contentBytes }).ok)
         ) {
           skipped++;
           continue;
@@ -676,9 +659,8 @@ function runSealAll(args, deps) {
     sealed++;
   }
 
-  const { entries } = collectStatus(project);
   let removed = 0;
-  for (const e of entries) {
+  for (const e of status.entries) {
     if (e.state !== "ORPHAN") continue;
     try {
       unlinkSync(e.claimPath);
@@ -780,7 +762,7 @@ export function runSeal(args, deps) {
     project,
     resolve(contentPath),
     relative(project.repoRoot, resolve(contentPath)).split("\\").join("/"),
-    groupBySlug(project),
+    collectStatus(project),
     Boolean(arg(args, "--out")),
   );
   if (nameProblem) {
@@ -907,7 +889,7 @@ export function runSeal(args, deps) {
     }
   }
 
-  if (!colophon.evidence && previousPayload(outPath)?.colophon?.evidence) {
+  if (!colophon.evidence && previousColophon(outPath)?.evidence) {
     log("warn: the previous claim carried evidence and this one will not (pass --evidence <ledger.json> to keep it)");
   }
 

@@ -260,7 +260,7 @@ Stored in a built tree at
 | `subjects` | array | yes | ≥1 output: `{path, digest{alg,value}, uri?}`; `path` tree-relative posix, no leading `/`, no `..` |
 | `derivation.schema_version` | string | yes | `"1"` |
 | `derivation.transform` | object | no | `{name, version?}` |
-| `derivation.inputs` | array | yes | ≥1 source: `{path, id?, digest, reviews[]}`; `reviews` holds human review attestations **verbatim** (never re-signed); MAY be empty (which verifies as `review_missing`) |
+| `derivation.inputs` | array | yes | ≥1 source: `{path, id?, digest, reviews[]}`; `path` source-root-relative posix, no leading `/`, no `..`; `reviews` holds human review attestations **verbatim** (never re-signed); MAY be empty (which verifies as `review_missing`) |
 | `colophon` | — | MUST NOT | A derivation transfers review, not authorship |
 
 **Verification** (per output, in this order; each failure names its reason):
@@ -293,9 +293,11 @@ fail (exit 5) on a missing, malformed or duplicate id.
 `seal` and `seal --all` MUST also fail (exit 5), before writing anything, when
 the default claim name of a document is shared with another file that matches
 `content_globs` (any file when none are configured) or whose current bytes the
-stored claim covers. `seal --out` is exempt from this rule, not from id
+stored claim covers, or when the stored claim may belong to a document that has
+the name as its legacy name. `seal --out` is exempt from this rule, not from id
 uniqueness. `seal --stale` MUST report the clash, leave that claim unchanged,
-continue, and exit non-zero.
+continue, and exit non-zero. It MUST do the same for an `AMBIGUOUS` claim: one
+whose name, signed uri and digest do not identify a single document.
 
 ### Issuer document (at `key_url`)
 
