@@ -37,6 +37,10 @@
   bytes to match the signed subject digest. A page that only embeds the seal of
   its source file reports `content_mismatch` (exit 3) and says to verify the
   source file with `--attestation`.
+- **Trust paths match key_id and key_url at every hop (ADR-003 D5):** `--pin`
+  recognizes a claim through endorsements only when the endorsed key URL equals
+  the claim's signed `issuer.key_url`, and follows an intermediate endorser only
+  under the URL it was endorsed with. Direct pins still match by key_id.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's

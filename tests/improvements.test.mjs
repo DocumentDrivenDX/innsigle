@@ -386,6 +386,7 @@ describe("online verification and ADR-003 Web of Trust", () => {
     // 2-hop transitive recognition
     const trust = await checkTrustPath({
       targetKeyId: leafK.keyId,
+      targetKeyUrl: "https://leaf.example/keys.json",
       pins: [rootK.keyId],
       maxDepth: 3,
       keysDocs: [rootDoc, midDoc, leafDoc],
@@ -398,6 +399,7 @@ describe("online verification and ADR-003 Web of Trust", () => {
     // Depth limit blocks 2-hop when maxDepth=1
     const shallow = await checkTrustPath({
       targetKeyId: leafK.keyId,
+      targetKeyUrl: "https://leaf.example/keys.json",
       pins: [rootK.keyId],
       maxDepth: 1,
       keysDocs: [rootDoc, midDoc, leafDoc],
@@ -437,6 +439,50 @@ describe("online verification and ADR-003 Web of Trust", () => {
     assert.equal(loaded.contentBytes.toString("utf8"), html);
     assert.equal(loaded.attestation.payload.issuer.key_id, leafK.keyId);
     assert.equal(loaded.keysDoc.issuer_id, "leaf");
+  });
+
+  it("trust path hops match key_id and key_url", async () => {
+    const [rootK, midK, leafK] = [generateEd25519(), generateEd25519(), generateEd25519()];
+    const urlOf = (id) => `https://${id}.example/keys.json`;
+    const endorse = (from, fromUrl, to, toUrl) => {
+      const payload = {
+        innsigle: "1",
+        type: "https://innsigle.dev/claim/key-endorsement/v1",
+        issued_at: "2026-01-01T00:00:00Z",
+        issuer: { id: "x", name: "X", key_id: from.keyId, key_url: fromUrl },
+        endorsement: { subject_key_id: to.keyId, subject_key_url: toUrl, level: "full", purpose: "seal-recognition" },
+      };
+      return { payload, signatures: [{ key_id: from.keyId, alg: "ed25519", sig: b64url(signPayload(payload, from.privateKeyPem)) }] };
+    };
+    const keysDocs = [{
+      keys: [rootK, midK, leafK].map((k) => ({ key_id: k.keyId, public_key: b64url(k.publicKeyRaw), revoked_at: null })),
+    }];
+    const check = (endorsements, targetKeyUrl = urlOf("leaf"), pin = rootK) =>
+      checkTrustPath({ targetKeyId: leafK.keyId, targetKeyUrl, pins: [pin.keyId], keysDocs, endorsements });
+
+    const rootToLeaf = endorse(rootK, urlOf("root"), leafK, urlOf("leaf"));
+    assert.equal((await check([rootToLeaf])).mode, "transitive");
+    assert.equal((await check([rootToLeaf], "https://LEAF.example:443/keys.json")).mode, "transitive");
+    for (const url of [urlOf("other"), "not a url", null]) {
+      assert.equal((await check([rootToLeaf], url)).recognized, false, String(url));
+    }
+
+    const rootToMid = endorse(rootK, urlOf("root"), midK, urlOf("mid"));
+    const midToLeaf = endorse(midK, urlOf("mid"), leafK, urlOf("leaf"));
+    const otherMidToLeaf = endorse(midK, urlOf("other"), leafK, urlOf("leaf"));
+    assert.equal((await check([rootToMid, midToLeaf])).recognized, true);
+    assert.equal((await check([rootToMid, otherMidToLeaf])).recognized, false);
+
+    const rootToOtherMid = endorse(rootK, urlOf("root"), midK, urlOf("other"));
+    const rootToOtherLeaf = endorse(rootK, urlOf("root"), leafK, urlOf("other"));
+    for (const pair of [[rootToOtherLeaf, rootToLeaf], [rootToLeaf, rootToOtherLeaf]]) {
+      assert.equal((await check(pair)).recognized, true);
+    }
+    for (const pair of [[rootToOtherMid, rootToMid], [rootToMid, rootToOtherMid]]) {
+      assert.deepEqual((await check([...pair, midToLeaf])).path, [rootK.keyId, midK.keyId, leafK.keyId]);
+    }
+
+    assert.equal((await check([], undefined, leafK)).mode, "direct");
   });
 
   it("verify <url> is VALID only for a claim over the fetched bytes, not for an embedded source seal", async () => {
