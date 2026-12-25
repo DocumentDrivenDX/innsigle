@@ -128,7 +128,7 @@ describe("review claim", () => {
       const [good] = att.reviews;
       const unreadable = structuredClone(good);
       unreadable.payload.issuer.key_id = { toString: null };
-      att.reviews = [{ ...good, signatures: [null] }, unreadable, good];
+      att.reviews = [{ ...good, signatures: [null] }, unreadable, { ...good, signatures: { 0: good.signatures[0] } }, good];
     });
     const { code, lines } = verifyAll(["--write-results"]);
     assert.equal(code, 1);
@@ -139,7 +139,7 @@ describe("review claim", () => {
       return { verified, reviews };
     };
     assert.deepEqual(shown("t.a"), { verified: false, reviews: [] });
-    assert.deepEqual(shown("t.b"), { verified: true, reviews: [2] });
+    assert.deepEqual(shown("t.b"), { verified: true, reviews: [3] });
     assert.deepEqual(shown("t.c"), { verified: true, reviews: [] });
   });
 

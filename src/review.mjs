@@ -209,7 +209,7 @@ export function rolesForProject(project, keysDoc) {
 export function checkReview({ review, keysDoc, roles, contentDigest, now }) {
   const bad = (reason) => ({ state: "REVIEW-INVALID", reason });
   const pl = review?.payload;
-  if (!review?.signatures?.[0]) return bad("schema");
+  if (!Array.isArray(review?.signatures) || !review.signatures[0]) return bad("schema");
   const problem = validateReviewPayload(pl);
   if (problem) return bad(`schema: ${problem}`);
   const sb = review.signatures[0];

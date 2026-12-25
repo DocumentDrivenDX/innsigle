@@ -140,10 +140,11 @@ as it is now, one warning covers the whole build: run `innsigle verify --all --w
 
 Hugo reads file times only inside its working directory. When `.innsigle/public`
 is mounted from outside it, such as `../.innsigle/public`, the build cannot tell
-that a claim is newer than the results file. A claim that was changed or is not
-listed still shows no seal and gives the warning. A claim rewritten with
-identical bytes gives no warning, and its seal, which was verified, is still
-shown.
+that a claim is newer than the results file. A site that mounts the results from
+outside its folder gets the digest check and the missing-entry check, not the
+line about an older results file. A claim that was changed or is not listed still
+shows no seal and gives the warning. A claim rewritten with identical bytes gives
+no warning, and its seal, which was verified, is still shown.
 
 A page with no claim at all is silent unless `warnUnsealed` is set.
 
