@@ -1,8 +1,8 @@
 /**
  * Online verification & ADR-003 Web of Trust (D2 + D5).
  *
- * - Fetches remote content, embedded `application/innsigle+json` attestations,
- *   or `.well-known/innsigle/claims/...` documents when `innsigle verify` is
+ * - Fetches remote content, `.well-known/innsigle/claims/...` documents, or the
+ *   source seal a page embeds (reported, never VALID) when `innsigle verify` is
  *   given an http(s):// URL.
  * - Fetches issuer keys directly from the signed `payload.issuer.key_url`
  *   (ADR-003 D2) when `--keys` is an http(s) URL or omitted in remote mode.

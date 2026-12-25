@@ -11,7 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { b64url, generateEd25519, sha256Hex, signPayload } from "../src/crypto.mjs";
 import { checkTrustPath, loadRemoteVerifyInputs, verifyEndorsementAttestation } from "../src/verify-remote.mjs";
 import { checkAttestation } from "../src/status.mjs";
@@ -436,6 +437,66 @@ describe("online verification and ADR-003 Web of Trust", () => {
     assert.equal(loaded.contentBytes.toString("utf8"), html);
     assert.equal(loaded.attestation.payload.issuer.key_id, leafK.keyId);
     assert.equal(loaded.keysDoc.issuer_id, "leaf");
+  });
+
+  it("verify <url> is VALID only for a claim over the fetched bytes, not for an embedded source seal", async () => {
+    const k = generateEd25519();
+    const routes = new Map();
+    const server = createServer((req, res) => {
+      const body = routes.get(req.url);
+      res.writeHead(body ? 200 : 404).end(body);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const sealFor = (bytes, uri) => {
+      const payload = {
+        innsigle: "1",
+        type: "https://innsigle.dev/claim/colophon/v1",
+        issued_at: "2026-01-01T00:00:00Z",
+        issuer: { id: "h", name: "H", key_id: k.keyId, key_url: `${base}/keys.json` },
+        subjects: [{ uri, digest: { alg: "sha256", value: sha256Hex(Buffer.from(bytes)) } }],
+        colophon: { schema_version: "1", composition: "human-authored", ingredients: [{ kind: "human", name: "Ada" }] },
+      };
+      return JSON.stringify({
+        payload,
+        signatures: [{ key_id: k.keyId, alg: "ed25519", sig: b64url(signPayload(payload, k.privateKeyPem)) }],
+      });
+    };
+    const verifyUrl = (url) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, [cli, "verify", url]);
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (d) => (stdout += d));
+        child.stderr.on("data", (d) => (stderr += d));
+        child.on("close", (status) => resolve({ status, stdout, stderr }));
+      });
+    try {
+      routes.set("/keys.json", JSON.stringify({
+        innsigle_issuer: "1",
+        keys: [{ key_id: k.keyId, alg: "ed25519", public_key: b64url(k.publicKeyRaw), revoked_at: null }],
+      }));
+      const page = "<html><body>sealed page</body></html>";
+      routes.set("/sealed.html", page);
+      routes.set("/.well-known/innsigle/claims/sealed.attestation.json", sealFor(page, `${base}/sealed.html`));
+      routes.set(
+        "/quoted.html",
+        `<html><script type="application/innsigle+json">${sealFor("# source\n", "https://h.example/source.md")}</script></html>`,
+      );
+
+      let r = await verifyUrl(`${base}/sealed.html`);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^VALID$/m);
+
+      r = await verifyUrl(`${base}/quoted.html`);
+      assert.equal(r.status, 3, r.stderr + r.stdout);
+      assert.match(r.stderr, /INVALID: content_mismatch/);
+      assert.match(r.stderr, /covers the source file, not this HTML.*https:\/\/h\.example\/source\.md/);
+      assert.match(r.stderr, /--attestation/);
+      assert.doesNotMatch(r.stdout, /VALID/);
+    } finally {
+      server.close();
+    }
   });
 });
 

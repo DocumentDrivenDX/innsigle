@@ -505,8 +505,13 @@ async function cmdVerify(args) {
   }
   const contentHash = sha256Hex(contentBytes);
   const subject = payload.subjects?.[0];
-  if (!embeddedSourceSeal && (!subject?.digest?.value || subject.digest.value !== contentHash)) {
+  if (!subject?.digest?.value || subject.digest.value !== contentHash) {
     console.error("INVALID: content_mismatch");
+    if (embeddedSourceSeal) {
+      const uri = subject?.uri ? ` (subject uri ${JSON.stringify(subject.uri)})` : "";
+      console.error(`note: the seal embedded in this page covers the source file, not this HTML${uri}`);
+      console.error("verify the source file: innsigle verify --attestation <file> --content <source> --keys <file>");
+    }
     console.error(`composition=${payload.colophon?.composition ?? "?"}`);
     process.exit(EXIT.contentMismatch);
   }
@@ -560,9 +565,6 @@ async function cmdVerify(args) {
   }
 
   console.log("VALID");
-  if (embeddedSourceSeal) {
-    console.log("note=embedded source seal verified by signature (content bytes are rendered HTML, not source markdown)");
-  }
   if (keyStatus.note) console.log(`key_note=${keyStatus.note}`);
   console.log(`issuer=${payload.issuer.id}`);
   console.log(`key_url=${payload.issuer.key_url}`);

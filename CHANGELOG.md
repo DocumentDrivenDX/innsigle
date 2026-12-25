@@ -5,8 +5,8 @@
 ### Added
 
 - **Online verification & Web of Trust (ADR-003 D2/D5):** `innsigle verify` now
-  accepts `https://` URLs directly (discovering `.well-known/innsigle/` or
-  embedded `application/innsigle+json` and fetching `issuer.key_url`),
+  accepts `https://` URLs directly (discovering `.well-known/innsigle/` claims
+  and fetching `issuer.key_url`),
   supports `--fetch-keys`, `--provenance <l2.json>`, and `--pin <key_id>` /
   `--max-depth <n>` transitive endorsement-graph verification.
 - **Bounded remote fetches for `verify <url>`:** every fetched content,
@@ -33,6 +33,10 @@
 
 ### Fixed
 
+- **`verify <url>` always compares content bytes:** VALID requires the fetched
+  bytes to match the signed subject digest. A page that only embeds the seal of
+  its source file reports `content_mismatch` (exit 3) and says to verify the
+  source file with `--attestation`.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's
