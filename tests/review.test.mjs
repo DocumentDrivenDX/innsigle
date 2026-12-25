@@ -113,6 +113,36 @@ describe("review claim", () => {
     assert.equal(verifyAll(["--require-review"]).code, 0);
   });
 
+  it("a malformed signature record fails only its own claim or review", () => {
+    const { repo, quiet } = setup();
+    for (const n of ["a", "b", "c"]) doc(repo, `${n}.md`, `t.${n}`);
+    sealAll(quiet);
+    review(["docs/b.md"], quiet);
+    const edit = (id, change) => {
+      const att = attOf(repo, id);
+      change(att);
+      writeFileSync(join(repo, `.innsigle/public/claims/id-${id}.attestation.json`), JSON.stringify(att));
+    };
+    edit("t.a", (att) => { att.signatures = [null]; });
+    edit("t.b", (att) => {
+      const [good] = att.reviews;
+      const unreadable = structuredClone(good);
+      unreadable.payload.issuer.key_id = { toString: null };
+      att.reviews = [{ ...good, signatures: [null] }, unreadable, good];
+    });
+    const { code, lines } = verifyAll(["--write-results"]);
+    assert.equal(code, 1);
+    assert.match(lines.join("\n"), /^INVALID\(schema\) docs\/a\.md/m);
+    const { claims } = JSON.parse(readFileSync(join(repo, ".innsigle/public/verified.json"), "utf8"));
+    const shown = (id) => {
+      const { verified, reviews } = claims[`id-${id}.attestation.json`];
+      return { verified, reviews };
+    };
+    assert.deepEqual(shown("t.a"), { verified: false, reviews: [] });
+    assert.deepEqual(shown("t.b"), { verified: true, reviews: [2] });
+    assert.deepEqual(shown("t.c"), { verified: true, reviews: [] });
+  });
+
   it("reviewer name is optional and omitted with --anonymous", () => {
     const { repo, quiet } = setup({ extraConfig: { review: { reviewer_name: "Pat Example" } } });
     doc(repo, "a.md", "t.a");

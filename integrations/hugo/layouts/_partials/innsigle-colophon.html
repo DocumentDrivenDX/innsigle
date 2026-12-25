@@ -79,7 +79,6 @@
 {{- $issuer := $payload.issuer }}
 {{- $sig := index (default (slice dict) $att.signatures) 0 }}
 {{- $hi := $colo.human_input }}
-{{- $reviews := default (slice) $att.reviews }}
 {{- $evidence := $colo.evidence }}
 {{- /* key role and endorsement come from the issuer document, not the claim */ -}}
 {{- $keysDoc := dict }}
@@ -112,14 +111,12 @@
         {{- with $hi }}
         <dt>Human input</dt><dd>{{ printf "%.0f" (float .percent) }}% (method {{ .method | default "hi1" }}, declared from the maker's session journal)</dd>
         {{- end }}
-        {{- range $i, $review := $reviews }}
-          {{- if in $checked.reviews $i }}
-            {{- $rpl := $review.payload }}
-            {{- $rev := $rpl.review }}
-            {{- $who := $rev.reviewer.name | default $rev.reviewer.key_id }}
-            {{- $stale := ne (index $rpl.subjects 0).digest.value $subject.digest.value }}
+        {{- range $checked.reviews }}
+          {{- $rpl := (index $att.reviews (int .)).payload }}
+          {{- $rev := $rpl.review }}
+          {{- $who := $rev.reviewer.name | default $rev.reviewer.key_id }}
+          {{- $stale := ne (index $rpl.subjects 0).digest.value $subject.digest.value }}
         <dt>Human review</dt><dd>{{ if $stale }}stale review{{ else }}reviewed{{ end }} by {{ $who }} ({{ $rev.scope | default "full" }}, {{ $rpl.issued_at }})</dd>
-          {{- end }}
         {{- end }}
         {{- with $evidence }}
           {{- $tot := .totals }}

@@ -59,7 +59,7 @@ export function validateReviewPayload(p) {
   if (p.type !== REVIEW_TYPE) return "type must be the review claim type";
   if (typeof p.issued_at !== "string" || !RFC3339_UTC.test(p.issued_at)) return "issued_at must be RFC 3339 UTC";
   const i = p.issuer;
-  if (!i || !i.id || !i.name || !KEY_ID.test(i.key_id || "") || !i.key_url) return "issuer incomplete";
+  if (!i || !i.id || !i.name || typeof i.key_id !== "string" || !KEY_ID.test(i.key_id) || !i.key_url) return "issuer incomplete";
   try {
     new URL(i.key_url);
   } catch {
@@ -67,7 +67,7 @@ export function validateReviewPayload(p) {
   }
   if (!Array.isArray(p.subjects) || p.subjects.length !== 1) return "exactly one subject required";
   const d = p.subjects[0]?.digest;
-  if (d?.alg !== "sha256" || !HEX64.test(d?.value || "")) return "subject digest must be sha256 hex";
+  if (d?.alg !== "sha256" || typeof d.value !== "string" || !HEX64.test(d.value)) return "subject digest must be sha256 hex";
   // FR-4a: a review is not a composition statement.
   if ("colophon" in p) return "review claims must not carry a colophon (FR-4a)";
   const r = p.review;
@@ -209,7 +209,7 @@ export function rolesForProject(project, keysDoc) {
 export function checkReview({ review, keysDoc, roles, contentDigest, now }) {
   const bad = (reason) => ({ state: "REVIEW-INVALID", reason });
   const pl = review?.payload;
-  if (!review?.signatures?.length) return bad("schema");
+  if (!review?.signatures?.[0]) return bad("schema");
   const problem = validateReviewPayload(pl);
   if (problem) return bad(`schema: ${problem}`);
   const sb = review.signatures[0];
