@@ -56,7 +56,7 @@ function ensureLocalKeysGitignored(repoRoot) {
   const giPath = join(repoRoot, ".innsigle", ".gitignore");
   const cur = existsSync(giPath) ? readFileSync(giPath, "utf8") : "";
   if (!/(^|\n)keys\/(\n|$)/.test(cur)) {
-    const next = cur ? `${cur.replace(/\n*$/, "\n")}keys/\n` : "debug/\nprovenance/\nkeys/\n";
+    const next = cur ? `${cur.replace(/\n*$/, "\n")}keys/\n` : "debug/\nprovenance/\nkeys/\npublic/verified.json\n";
     writeFileSync(giPath, next);
   }
 }

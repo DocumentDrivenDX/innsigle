@@ -13,10 +13,19 @@ src=".innsigle/public"
 # No-op for checkouts without an Innsigle issuer tree.
 [ -d "$src" ] || exit 0
 
+sha256() {
+  { openssl dgst -sha256 -r || shasum -a 256 || sha256sum; } < "$1" 2>/dev/null | cut -c1-64
+}
+
+listed() {
+  grep -A1 -F "\"${1##*/}\": {" "$src/verified.json" | grep -qF "\"sha256\": \"$(sha256 "$1")\""
+}
+
 # -nt is also true when the results file does not exist.
 for claim in "$src"/claims/*.attestation.json; do
-  if [ "$claim" -nt "$src/verified.json" ]; then
-    echo "WARNING (innsigle): seal check results are missing or older than a claim, so seals are not shown; run \`innsigle verify --all --write-results\` before the site build" >&2
+  [ -e "$claim" ] || continue
+  if [ "$claim" -nt "$src/verified.json" ] || ! listed "$claim"; then
+    echo "WARNING (innsigle): seal check results are missing or out of date; only seals and reviews they list for the current claims are shown; run \`innsigle verify --all --write-results\` before the site build" >&2
     break
   fi
 done
