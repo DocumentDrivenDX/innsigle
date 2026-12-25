@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import { attestationSlug, findRepoRoot, loadProject, PATHS, slugOpts } from "./config.mjs";
 import { validateColophonPayload } from "./colophon-claim.mjs";
@@ -360,16 +360,21 @@ export function runStatus(args, deps = {}) {
  * (STALE, ORPHAN, INVALID, bad signature, or UNSEALED content). With
  * --write-results it also records the outcome per claim file, keyed to that
  * file's digest, in .innsigle/public/verified.json for the site templates; an
- * earlier file is removed first, so none is left when the config or the keys
- * are unreadable.
+ * earlier file is removed first, from the working directory up to the project
+ * root, so none is left when the config or the keys are missing or unreadable.
  * @returns {number} exit code
  */
 export function runVerifyAll(args, deps = {}) {
   const out = deps.out || ((s) => console.log(s));
   const err = deps.err || ((s) => console.error(s));
   const writeResults = args.includes("--write-results");
-  const repoRoot = findRepoRoot();
-  if (repoRoot && writeResults) rmSync(join(repoRoot, PATHS.verified), { force: true });
+  if (writeResults) {
+    const repoRoot = findRepoRoot();
+    for (let dir = process.cwd(); ; dir = dirname(dir)) {
+      rmSync(join(dir, PATHS.verified), { force: true });
+      if (dir === repoRoot || dir === dirname(dir)) break;
+    }
+  }
   const project = loadProject();
   if (!project?.config) {
     err("INVALID: no .innsigle/config.json — run: innsigle init --onepassword");

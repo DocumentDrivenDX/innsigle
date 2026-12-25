@@ -138,6 +138,13 @@ A human review whose own signature did not verify is left out in the same way.
 When the results file is missing, is older than a claim, or does not list a claim
 as it is now, one warning covers the whole build: run `innsigle verify --all --write-results`.
 
+Hugo reads file times only inside its working directory. When `.innsigle/public`
+is mounted from outside it, such as `../.innsigle/public`, the build cannot tell
+that a claim is newer than the results file. A claim that was changed or is not
+listed still shows no seal and gives the warning. A claim rewritten with
+identical bytes gives no warning, and its seal, which was verified, is still
+shown.
+
 A page with no claim at all is silent unless `warnUnsealed` is set.
 
 ## Checking the wiring

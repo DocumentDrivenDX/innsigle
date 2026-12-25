@@ -308,33 +308,49 @@ local function colophon_block(claim, raw_json, claim_file, subject, keys_doc, re
   return pandoc.RawBlock("html", html)
 end
 
--- Try one claim file. Returns the modified doc when the claim covers
--- `rel` (or matched by stable front-matter id) with a fresh digest and
--- `checked`, its verified.json entry, still describes the claim file. A
--- missing or outdated entry is reported once per build by publish-innsigle.
-local function try_claim(doc, claims_dir, name, rel, input, keys_doc, matched_by_id, checked)
-  local raw = read_file(pandoc.path.join({ claims_dir, name }))
-  local parsed, claim = pcall(quarto.json.decode, raw or "")
-  local payload = parsed and claim and claim.payload or nil
-  for _, subject in ipairs(payload and payload.subjects or {}) do
+-- Decode a claim and list its subjects that cover `rel` (all of them when the
+-- claim was matched by stable front-matter id). Raises on a malformed claim.
+local function covering_subjects(raw, rel, matched_by_id)
+  local claim = quarto.json.decode(raw)
+  local subjects = {}
+  for _, subject in ipairs(claim.payload.subjects) do
     if matched_by_id or uri_matches(subject.uri or "", rel) then
-      local digest = subject.digest or {}
-      if not checked or sha256_hex(raw) ~= checked.sha256 then
-        return nil
-      elseif digest.alg ~= "sha256" then
-        warn(rel .. ": claim " .. name .. " uses unsupported digest alg '"
-          .. tostring(digest.alg) .. "'; no colophon rendered")
-      elseif sha256_hex(read_file(input)) ~= digest.value then
-        warn(rel .. ": source bytes no longer match claim " .. name
-          .. " (edited since sealing?); re-run `innsigle seal` "
-          .. "-- no colophon rendered")
-      elseif not checked.verified then
-        warn(rel .. ": claim " .. name .. " did not verify (see `innsigle verify --all`)"
-          .. "; no colophon rendered")
-      else
-        doc.blocks:insert(colophon_block(claim, raw, name, subject, keys_doc, rel, checked.reviews))
-        return doc
-      end
+      table.insert(subjects, subject)
+    end
+  end
+  return claim, subjects
+end
+
+-- Try one claim file. Returns the modified doc when the claim covers
+-- `rel` with a fresh digest and `checked`, its verified.json entry, still
+-- describes the claim file. A missing or outdated entry is reported once per
+-- build by publish-innsigle; a malformed claim is reported by the verify step.
+local function try_claim(doc, claims_dir, name, rel, input, keys_doc, matched_by_id, checked)
+  if not checked then
+    return nil
+  end
+  local raw = read_file(pandoc.path.join({ claims_dir, name }))
+  local parsed, claim, subjects = pcall(covering_subjects, raw, rel, matched_by_id)
+  if not parsed or #subjects == 0 or sha256_hex(raw) ~= checked.sha256 then
+    return nil
+  end
+  if not checked.verified then
+    warn(rel .. ": claim " .. name .. " did not verify (edited since sealing? see "
+      .. "`innsigle verify --all`); no colophon rendered")
+    return nil
+  end
+  for _, subject in ipairs(subjects) do
+    local digest = subject.digest or {}
+    if digest.alg ~= "sha256" then
+      warn(rel .. ": claim " .. name .. " uses unsupported digest alg '"
+        .. tostring(digest.alg) .. "'; no colophon rendered")
+    elseif sha256_hex(read_file(input)) ~= digest.value then
+      warn(rel .. ": source bytes no longer match claim " .. name
+        .. " (edited since sealing?); re-run `innsigle seal` "
+        .. "-- no colophon rendered")
+    else
+      doc.blocks:insert(colophon_block(claim, raw, name, subject, keys_doc, rel, checked.reviews))
+      return doc
     end
   end
   return nil

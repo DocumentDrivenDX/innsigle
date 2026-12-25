@@ -157,8 +157,9 @@
   {{- range resources.Match "innsigle/claims/*.attestation.json" }}
     {{- $file := path.Base .Name }}
     {{- $outdated := ne (index $results $file | default dict).sha256 (sha256 .Content) }}
-    {{- with $checkedAt }}
-      {{- if (os.Stat (printf ".innsigle/public/claims/%s" $file)).ModTime.After . }}{{ $outdated = true }}{{ end }}
+    {{- $path := printf ".innsigle/public/claims/%s" $file }}
+    {{- if and $checkedAt (os.FileExists $path) }}
+      {{- if (os.Stat $path).ModTime.After $checkedAt }}{{ $outdated = true }}{{ end }}
     {{- end }}
     {{- if $outdated }}
       {{- /* constant text: Hugo prints an identical warning once per build */ -}}
