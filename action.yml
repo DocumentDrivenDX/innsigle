@@ -37,10 +37,6 @@ inputs:
     description: "Bun version to install"
     required: false
     default: "1.4.5"
-  innsigle-version:
-    description: "npm version spec for innsigle (defaults to latest)"
-    required: false
-    default: "latest"
 
 runs:
   using: composite
@@ -60,10 +56,9 @@ runs:
         INNSIGLE_TREE: ${{ inputs.tree }}
         INNSIGLE_SOURCE_ROOT: ${{ inputs.source-root }}
         INNSIGLE_COVER: ${{ inputs.cover }}
-        INNSIGLE_VERSION: ${{ inputs.innsigle-version }}
       run: |
         set -euo pipefail
-        CMD=(bunx "innsigle@${INNSIGLE_VERSION}")
+        CMD=(bun "$GITHUB_ACTION_PATH/src/cli.mjs")
         case "$INNSIGLE_MODE" in
           verify)
             ARGS=(verify --all)

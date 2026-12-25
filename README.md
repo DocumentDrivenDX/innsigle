@@ -300,11 +300,14 @@ bun src/cli.mjs verify \
 Use the reusable composite action (`action.yml`) in CI:
 
 ```yaml
-- uses: DocumentDrivenDX/innsigle@main
+- uses: DocumentDrivenDX/innsigle@<commit-sha>
   with:
     mode: verify # verify | seal-build | verify-derived
     require-review: "false"
 ```
+
+The ref selects the CLI version: use a full commit SHA, or a release tag that
+contains `action.yml`.
 
 ## Docs
 
