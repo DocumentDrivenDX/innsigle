@@ -12,6 +12,7 @@
  *   - basePath: optional site base path (defaults to import.meta.env.BASE_URL)
  */
 import { loadPageSeal } from "innsigle/src/page-seal.mjs";
+import { REVIEW_LABEL } from "innsigle/src/site-pages.mjs";
 
 export interface Props {
   sourcePath: string;
@@ -20,7 +21,7 @@ export interface Props {
 
 const { sourcePath, basePath = import.meta.env.BASE_URL || "/" } = Astro.props;
 const seal: any = loadPageSeal(sourcePath);
-const { slug, attestation: att, keysDoc } = seal;
+const { slug, attestation: att, keysDoc, reviews = [] } = seal;
 
 const payload = att?.payload;
 const colo = payload?.colophon || {};
@@ -64,6 +65,12 @@ const jsonSafe = JSON.stringify(att ?? null).replace(/</g, "\\u003c");
               <dd>{colo.ingredients.map((i: any) => `${i.name}${i.role ? ` (${i.role})` : ""}`).join(" · ")}</dd>
             </>
           )}
+          {reviews.map(({ state, review, issued_at }: any) => (
+            <>
+              <dt>Human review</dt>
+              <dd>{REVIEW_LABEL[state]} by {review.reviewer.name || review.reviewer.key_id} ({[review.scope || "full"].flat().join(", ")}, {issued_at})</dd>
+            </>
+          ))}
           <dt>Issuer</dt><dd>{issuer.name} <code>{issuer.id}</code></dd>
           <dt>Signing key</dt><dd><a href={issuer.key_url || keysHref}><code>{issuer.key_id}</code></a> ({roleLabel})</dd>
           <dt>Signed source</dt><dd><code>{sourcePath}</code></dd>

@@ -97,6 +97,21 @@ describe("loadPageSeal", () => {
     assertRefused("unreadable_keys");
   });
 
+  it("refuses when the keys document is malformed", () => {
+    writeClaim(claim());
+    const key = { key_id: k.keyId, public_key: b64url(k.publicKeyRaw), revoked_at: null, role: "human" };
+    for (const doc of [
+      { keys: [null] },
+      { keys: [key, null] },
+      { keys: [{ ...key, public_key: 5 }] },
+      { keys: [key], endorsements: [null] },
+    ]) {
+      warnings = [];
+      writeJson("public/keys.json", doc);
+      assertRefused("unreadable_keys");
+    }
+  });
+
   it("refuses edited source bytes and an unreadable claim", () => {
     writeClaim(claim());
     writeFileSync(source, "# edited\n");

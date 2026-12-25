@@ -162,6 +162,16 @@ describe("one claim file per document", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
+  it("--stale reports a clash on a claim that is still valid", () => {
+    const { repo, env, attPath, before } = setupReviewed("clash-valid");
+    writeFileSync(join(repo, "docs/a-b.md"), "# flat\n");
+    const r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /INVALID: docs\/a\/b\.md: .*docs\/a-b\.md/);
+    assert.equal(readFileSync(attPath, "utf8"), before);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it("--stale does not move a legacy-named claim over another document's claim", () => {
     const { repo, env } = setupRepo("clash-legacy");
     const claims = join(repo, ".innsigle/public/claims");
@@ -181,6 +191,15 @@ describe("one claim file per document", () => {
     assert.notEqual(r.status, 0, r.stderr);
     assert.match(r.stderr, /INVALID: docs\/x\.md: .*docs-x-md\.txt/);
     assert.equal(readFileSync(held, "utf8"), before);
+
+    // Once the holder itself moves to its own name, the freed name can be used.
+    writeFileSync(join(repo, "docs-x-md.txt"), "text, edited\n");
+    r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readdirSync(claims).filter((n) => n.endsWith(".attestation.json")).sort(), [
+      "docs-x-md-txt.attestation.json",
+      "docs-x-md.attestation.json",
+    ]);
     rmSync(repo, { recursive: true, force: true });
   });
 

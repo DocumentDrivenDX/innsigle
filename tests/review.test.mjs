@@ -287,6 +287,18 @@ describe("stable document id keying", () => {
     assert.equal(sealAll(quiet), 5);
   });
 
+  it("--out does not lift id uniqueness among content_globs", () => {
+    const { repo, quiet } = setup();
+    doc(repo, "a.md", "t.same");
+    const b = doc(repo, "b.md", "t.same");
+    const out = join(repo, "b.json");
+    const sealOut = () => runSeal([b, "--out", out], { nowIso: clock(T0), ...quiet });
+    assert.equal(sealOut(), 5);
+    assert.equal(existsSync(out), false);
+    renameSync(join(repo, "docs/a.md"), join(repo, "a.md"));
+    assert.equal(sealOut(), 0);
+  });
+
   it("content digest is the SHA-256 of the exact bytes, front matter included", () => {
     const { repo, quiet } = setup();
     const p = doc(repo, "a.md", "t.a");

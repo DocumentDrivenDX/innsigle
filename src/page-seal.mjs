@@ -9,6 +9,10 @@ import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
 import { reviewStateOf, rolesForProject } from "./review.mjs";
 import { checkAttestation } from "./status.mjs";
 
+function isObjectList(value) {
+  return Array.isArray(value) && value.every((v) => v && typeof v === "object");
+}
+
 function readJson(path) {
   try {
     return JSON.parse(readFileSync(path, "utf8"));
@@ -37,13 +41,18 @@ export function loadPageSeal(sourcePath, { project = loadProject(), now = Date.n
   const attestation = readJson(attPath);
   const keysDoc = readJson(project.keysPath);
   const contentBytes = readFileSync(sourcePath);
-  const check = Array.isArray(keysDoc?.keys)
-    ? checkAttestation({ attestation, keysDoc, contentBytes })
-    : { ok: false, reason: "unreadable_keys" };
-  if (!check.ok) {
-    warn(`innsigle: ${sourcePath}: ${check.reason}; no colophon rendered`);
-    return { ok: false, reason: check.reason };
+  const refuse = (reason) => {
+    warn(`innsigle: ${sourcePath}: ${reason}; no colophon rendered`);
+    return { ok: false, reason };
+  };
+  if (!isObjectList(keysDoc?.keys) || !isObjectList(keysDoc.endorsements ?? [])) return refuse("unreadable_keys");
+  let check;
+  try {
+    check = checkAttestation({ attestation, keysDoc, contentBytes });
+  } catch {
+    return refuse("unreadable_keys");
   }
+  if (!check.ok) return refuse(check.reason);
   const { results } = reviewStateOf(attestation, {
     contentDigest: sha256Hex(contentBytes),
     keysDoc,

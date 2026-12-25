@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { b64url, generateEd25519, sha256Hex, signPayload } from "../src/crypto.mjs";
 import { checkAttestation } from "../src/status.mjs";
-import { checkReview, ENDORSEMENT_TYPE, makeRoles, REVIEW_TYPE } from "../src/review.mjs";
+import { checkReview, ENDORSEMENT_TYPE, makeRoles, REVIEW_TYPE, validateReviewPayload } from "../src/review.mjs";
 import { checkDerivation, DERIVATION_TYPE } from "../src/derive.mjs";
 import { verifyEndorsementAttestation } from "../src/verify-remote.mjs";
 
@@ -192,6 +192,36 @@ describe("browser verifier: reviews", () => {
     assert.deepEqual(res.reviews, [{ state: "reviewed", name: "Ada" }]);
     assert.equal(res.unverifiedReviews, bad.length);
     assert.equal((await check({ not: "a list" })).ok, true);
+  });
+
+  it("does not name the reviewer of a signed review that breaks the review schema", async () => {
+    const { payload: valid } = reviewAs(human);
+    const malformed = [
+      (p) => { p.innsigle = "2"; },
+      (p) => { p.issued_at = "2026-02-01"; },
+      (p) => { delete p.issuer.name; },
+      (p) => { p.issuer.key_url = "keys.json"; },
+      (p) => { p.subjects.push(p.subjects[0]); },
+      (p) => { p.subjects[0].digest.value = "abc"; },
+      (p) => { p.colophon = {}; },
+      (p) => { p.review.schema_version = "2"; },
+      (p) => { p.review.composition = "human-authored"; },
+      (p) => { p.review.human_input = {}; },
+      (p) => { p.review.reviewer.name = " "; },
+      (p) => { p.review.scope = []; },
+      (p) => { p.review.scope = ["c1", "c1"]; },
+      (p) => { p.review.expires_at = "2999-01-01"; },
+      (p) => { p.review.expires_at = p.issued_at; },
+    ].map((change) => {
+      const payload = structuredClone(valid);
+      change(payload);
+      assert.notEqual(validateReviewPayload(payload), null);
+      return signed(human, REVIEW_TYPE, BEFORE, BEFORE, payload);
+    });
+    const res = await check([...malformed, reviewAs(human, { scope: ["c1", "c2"] })]);
+    assert.equal(res.ok, true, res.reason);
+    assert.deepEqual(res.reviews, [{ state: "reviewed", name: "Ada" }]);
+    assert.equal(res.unverifiedReviews, malformed.length);
   });
 
   it("without a human role, only a sole active key in a document with no build key counts", async () => {

@@ -200,10 +200,10 @@ function signAttestation(claim, privateKeyPem, nowIso) {
  * With `attestation_key.frontmatter` configured, every sealed file needs a
  * valid, unique id — otherwise the seal would silently fall back to the path
  * key and orphan on the next rename. Every file also needs a claim name of its
- * own; pass `bySlug` as null when the claim is not written to its default path.
- * Returns a problem string or null.
+ * own. With `explicitOut` the default claim path is not used, so only an id
+ * shared among content_globs counts. Returns a problem string or null.
  */
-function claimNameProblem(project, abs, rel, bySlug) {
+function claimNameProblem(project, abs, rel, bySlug, explicitOut = false) {
   const keyPath = project.config?.attestation_key?.frontmatter;
   if (keyPath) {
     const id = docIdOf(abs, keyPath);
@@ -212,7 +212,8 @@ function claimNameProblem(project, abs, rel, bySlug) {
       return `${rel}: ${keyPath} ${JSON.stringify(id)} must match ${DOC_ID_PATTERN} (lowercase, [a-z0-9._-])`;
     }
   }
-  return bySlug && slugClash(project, abs, rel, bySlug);
+  if (explicitOut && !(keyPath && project.config.content_globs?.length)) return null;
+  return slugClash(project, abs, rel, bySlug, explicitOut);
 }
 
 function inContentGlobs(project, rel) {
@@ -222,14 +223,15 @@ function inContentGlobs(project, rel) {
 
 /**
  * Problem string when another document seals to the same claim name: one that
- * is project content, or whose current bytes the claim already there covers.
+ * is project content, or (unless `globsOnly`) whose current bytes the claim
+ * already there covers.
  */
-function slugClash(project, abs, rel, bySlug) {
+function slugClash(project, abs, rel, bySlug, globsOnly = false) {
   const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
   const self = realpathSync(abs);
   const others = (bySlug.get(slug) || []).filter((r) => realpathSync(join(project.repoRoot, r)) !== self);
   if (!others.length) return null;
-  const stored = previousPayload(join(project.claimsDir, `${slug}.attestation.json`));
+  const stored = globsOnly ? undefined : previousPayload(join(project.claimsDir, `${slug}.attestation.json`));
   const sealed = stored?.subjects?.[0]?.digest?.value;
   const clash = others.filter(
     (r) => inContentGlobs(project, r) || (sealed && sha256Hex(readFileSync(join(project.repoRoot, r))) === sealed),
@@ -332,15 +334,19 @@ function runSealStale(args, deps) {
   // AMBIGUOUS claims (colliding slug/legacy keys, no digest match) are never
   // resealed: signing would risk asserting the wrong file's provenance and
   // deleting the correct claim (F1). Skip with a warning; resolve manually.
+  // A shared claim name is reported whatever the state of the claim; STALE
+  // claims are checked below, just before each one is written.
   for (const e of entries) {
-    if (e.state !== "AMBIGUOUS") continue;
-    const cands = (e.candidates || []).join(", ");
-    log(
-      `warn: skipping AMBIGUOUS claim ${e.fname}: multiple candidate sources` +
-        (cands ? ` (${cands})` : "") +
-        " and none matches the claim digest — not resealing, not deleting",
-    );
-    const rel = bySlug.has(e.name) && e.candidates.find((r) => inContentGlobs(project, r));
+    if (e.state === "STALE") continue;
+    if (e.state === "AMBIGUOUS") {
+      const cands = (e.candidates || []).join(", ");
+      log(
+        `warn: skipping AMBIGUOUS claim ${e.fname}: multiple candidate sources` +
+          (cands ? ` (${cands})` : "") +
+          " and none matches the claim digest — not resealing, not deleting",
+      );
+    }
+    const rel = e.source || bySlug.get(e.name)?.find((r) => inContentGlobs(project, r));
     const clash = rel && slugClash(project, join(project.repoRoot, rel), rel, bySlug);
     if (clash) {
       err(`INVALID: ${clash}`);
@@ -361,7 +367,7 @@ function runSealStale(args, deps) {
     const clash =
       slugClash(project, srcAbs, e.source, bySlug) ||
       (holder &&
-        `${e.source}: ${holder.fname} already holds the claim of ${holder.source || "another document"}; ${nameFix(project)}`);
+        `${e.source}: ${basename(outPath)} already holds the claim of ${holder.source || "another document"}; ${nameFix(project)}`);
     if (clash) {
       err(`INVALID: ${clash}`);
       failures++;
@@ -400,6 +406,7 @@ function runSealStale(args, deps) {
     if (outPath !== e.claimPath && existsSync(e.claimPath)) {
       unlinkSync(e.claimPath); // migrate legacy-named claim to canonical slug
     }
+    e.claimPath = outPath;
     log(`ok: resealed ${e.source}`);
     log(`attestation=${outPath}`);
   }
@@ -760,7 +767,8 @@ export function runSeal(args, deps) {
     project,
     resolve(contentPath),
     relative(project.repoRoot, resolve(contentPath)).split("\\").join("/"),
-    arg(args, "--out") ? null : groupBySlug(project),
+    groupBySlug(project),
+    Boolean(arg(args, "--out")),
   );
   if (nameProblem) {
     err(`INVALID: ${nameProblem}`);

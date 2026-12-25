@@ -8,7 +8,8 @@
 import { realpathSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-const REVIEW_LABEL = {
+/** Labels for the review states a rendered page may show. */
+export const REVIEW_LABEL = {
   REVIEWED: "reviewed",
   "REVIEW-STALE": "stale review",
   "REVIEW-EXPIRED": "expired review",

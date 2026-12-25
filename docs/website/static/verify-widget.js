@@ -36,6 +36,7 @@ async function sha256Bytes(bytes) {
 }
 
 const REVIEW_TYPE = "https://innsigle.dev/claim/review/v1";
+const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 /**
  * Check a signed payload against the keys document: key lookup, key status,
@@ -110,6 +111,40 @@ function isHumanKey(key, keys) {
   return active.length === 1 && active[0] === key && !keys.some((k) => k.role === "build");
 }
 
+function isUtcTime(value) {
+  return typeof value === "string" && RFC3339_UTC.test(value);
+}
+
+function isFilledString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/** Same rules as validateReviewPayload (src/review.mjs). */
+function isReviewPayload({ innsigle, type, issued_at: issuedAt, issuer, subjects, review, ...rest }) {
+  const { reviewer, scope = "full", expires_at: expiresAt } = review;
+  const digest = subjects[0].digest;
+  return (
+    innsigle === "1" &&
+    type === REVIEW_TYPE &&
+    isUtcTime(issuedAt) &&
+    Boolean(issuer.id && issuer.name) &&
+    /^ed25519:[0-9a-f]{32}$/.test(issuer.key_id) &&
+    Boolean(issuer.key_url && new URL(issuer.key_url)) &&
+    Array.isArray(subjects) &&
+    subjects.length === 1 &&
+    digest.alg === "sha256" &&
+    /^[0-9a-f]{64}$/.test(digest.value) &&
+    !("colophon" in rest) &&
+    review.schema_version === "1" &&
+    !("composition" in review || "human_input" in review) &&
+    reviewer.key_id === issuer.key_id &&
+    (reviewer.name === undefined || isFilledString(reviewer.name)) &&
+    (scope === "full" ||
+      (Array.isArray(scope) && scope.length > 0 && scope.every(isFilledString) && new Set(scope).size === scope.length)) &&
+    (expiresAt === undefined || (isUtcTime(expiresAt) && !(Date.parse(expiresAt) <= Date.parse(issuedAt))))
+  );
+}
+
 /**
  * Same rules as checkReview (src/review.mjs). Reviews sit outside the
  * authorship signature, so each one is checked on its own.
@@ -119,25 +154,12 @@ async function checkReviewInBrowser(review, keysDoc, contentHash) {
   try {
     const { payload, signatures } = review;
     const sigBlock = signatures[0];
+    if (!isReviewPayload(payload)) return null;
     const { reviewer, expires_at: expiresAt } = payload.review;
-    const digest = payload.subjects[0].digest;
-    if (
-      payload.type !== REVIEW_TYPE ||
-      !sigBlock.key_id ||
-      sigBlock.key_id !== payload.issuer.key_id ||
-      sigBlock.key_id !== reviewer.key_id ||
-      (reviewer.name !== undefined && (typeof reviewer.name !== "string" || !reviewer.name.trim())) ||
-      payload.subjects.length !== 1 ||
-      digest.alg !== "sha256" ||
-      "colophon" in payload ||
-      (expiresAt !== undefined && Number.isNaN(Date.parse(expiresAt)))
-    ) {
-      return null;
-    }
     const res = await checkSigned({ payload, sigBlock, keysDoc });
     if (!res.ok || !isHumanKey(res.key, keysDoc.keys)) return null;
     let state = "reviewed";
-    if (digest.value !== contentHash) state = "stale";
+    if (payload.subjects[0].digest.value !== contentHash) state = "stale";
     else if (expiresAt !== undefined && Date.parse(expiresAt) <= Date.now()) state = "expired";
     return { state, name: reviewer.name || reviewer.key_id };
   } catch {
