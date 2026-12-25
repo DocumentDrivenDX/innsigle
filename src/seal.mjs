@@ -210,7 +210,7 @@ function docIdProblem(project, abs, rel, rivalsOf) {
   if (!DOC_ID_PATTERN.test(id)) {
     return `${rel}: ${keyPath} ${JSON.stringify(id)} must match ${DOC_ID_PATTERN} (lowercase, [a-z0-9._-])`;
   }
-  const clash = rivalsOf(abs);
+  const clash = rivalsOf(abs).filter((r) => docIdOf(join(project.repoRoot, r), keyPath) === id);
   return clash.length ? `${rel}: ${keyPath} ${JSON.stringify(id)} is also used by ${clash.join(", ")}` : null;
 }
 
@@ -328,18 +328,23 @@ function runSealStale(args, deps) {
 
   const { entries } = collectStatus(project);
   reportLegacy(entries, log);
-  let failures = 0;
+  const clashes = entries.filter((e) => e.candidates?.length > 1);
+  if (clashes.length) {
+    for (const e of clashes) err(`INVALID: ${sharedNameMessage(e.fname, e.candidates)}`);
+    err("INVALID: nothing resealed");
+    return 2;
+  }
   for (const e of entries) {
-    if (!(e.candidates?.length > 1)) continue;
-    err(`INVALID: ${sharedNameMessage(e.fname, e.candidates)}; claim left unchanged`);
-    failures++;
+    if (e.state !== "AMBIGUOUS") continue;
+    log(`skip (several files outside content_globs have this claim name and it covers none of them): ${e.fname}`);
   }
   const stale = entries.filter((e) => e.state === "STALE");
-  if (!stale.length && !failures) {
+  if (!stale.length) {
     log("up to date: no stale claims");
     return 0;
   }
 
+  let failures = 0;
   for (const e of stale) {
     const srcAbs = join(project.repoRoot, e.source);
     const contentBytes = readFileSync(srcAbs);

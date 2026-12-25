@@ -295,14 +295,14 @@ file under the earlier basename-only name (`index.attestation.json`) is not a
 claim for `status`, `verify --all`, `doctor` and `seal`: they MUST report it as
 LEGACY, `verify --all` MUST fail on it, and `seal` MUST NOT reseal, move or
 delete it. `verify <file>` and `verify <url>` MAY still look it up. A claim that
-matches no document is LEGACY too, not ORPHAN, unless it is named `id-<id>` or
-its name ends in the extension of its signed `uri` or of the project's content.
+matches no document is ORPHAN only when the last segment of its signed `uri`
+produces its name (for an `id-<id>` name: when that segment does not start with
+the name); otherwise it is LEGACY too.
 
 Documents with the same current name are rivals when they match `content_globs`
 (any file when none are configured) or the stored claim covers their bytes.
-`seal` and `seal --all` MUST name the rivals and fail (exit 5) before using a key
-or writing a file. `seal --stale` MUST name them, leave that claim unchanged,
-continue, and exit non-zero. `seal --out` outside `.innsigle/public/claims/` is
+`seal`, `seal --all` (exit 5) and `seal --stale` (exit 2) MUST name the rivals and
+fail before using a key or writing a file. `seal --out` outside `.innsigle/public/claims/` is
 exempt unless the rivals share a document id; inside that folder it MUST fail
 (exit 5) for any name but the document's current name.
 

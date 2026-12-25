@@ -290,12 +290,31 @@ export function attestationSlug(repoRoot, contentPath, opts = {}) {
     }
   }
   if (!rel) rel = basename(contentPath);
-  const slug = rel
-    .split(sep)
-    .join("/")
-    .replace(/[^a-zA-Z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug || "content";
+  return slugify(rel) || "content";
+}
+
+function slugify(path) {
+  return path.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Whether a claim whose document is gone had a current name: the last segment
+ * of its signed uri must produce that name. A legacy name never does.
+ * @param {string} name claim filename without .attestation.json
+ * @param {string | undefined} uri signed subject uri
+ * @param {{ idKey?: string }} opts
+ */
+export function isCurrentName(name, uri, opts = {}) {
+  const last = /([^/]+)\/?$/.exec(uri || "")?.[1];
+  if (!last) return false;
+  if (opts.idKey && name.startsWith("id-")) {
+    return !last.toLowerCase().startsWith(name.toLowerCase());
+  }
+  const tail = `(^|-)${slugify(last)}`;
+  return (
+    (last.includes(".") && new RegExp(`${tail}$`, "i").test(name)) ||
+    new RegExp(`${tail}(-index)?-[a-z0-9]+$`, "i").test(name)
+  );
 }
 
 /** Slug options from a loaded project (Helix: content_root = docs/website/content). */

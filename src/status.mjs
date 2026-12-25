@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import {
   attestationSlug,
+  isCurrentName,
   legacyAttestationName,
   loadProject,
   realpathish,
@@ -159,10 +160,10 @@ export function globToRegExp(glob) {
  * document whose current claim name it has. States: VALID | STALE | ORPHAN |
  * AMBIGUOUS (several documents have that name and the claim covers none of
  * them) | LEGACY (the pre-A1 name of a document, or no document and a name that
- * does not end in a content extension) | INVALID (unparsable claim file).
+ * its signed uri does not produce) | INVALID (unparsable claim file).
  * `attestation` is undefined for a LEGACY file and for one that is not JSON.
- * `candidates` are the documents with the claim's name; more than one means the
- * name clashes.
+ * `candidates` are the rivals for the claim's name; more than one means the name
+ * clashes.
  * Also lists UNSEALED files for config.content_globs. `rivalsOf(path)` gives the
  * other documents with the same claim name: those in content_globs (any file
  * when none are configured) and those whose bytes the stored claim covers.
@@ -180,11 +181,6 @@ export function collectStatus(project) {
   const content = new Set(
     regexes.length ? files.filter((rel) => regexes.some((re) => re.test(rel))) : files,
   );
-  const extOf = (path) => /\.([a-zA-Z0-9]+)$/.exec(path)?.[1];
-  const contentExts = new Set([...content, ...(regexes.length ? globs : [])].map(extOf));
-  const isCurrentName = (name, uri) =>
-    (slugOpts(project).idKey && name.startsWith("id-")) ||
-    [...contentExts, extOf(uri)].some((ext) => ext && name.endsWith(`-${ext}`));
   const nameOf = (path) => attestationSlug(repoRoot, path, slugOpts(project));
   // Claim name → real path → file: a symlink and its target are one document.
   const byName = new Map();
@@ -231,19 +227,19 @@ export function collectStatus(project) {
     const subject = attestation?.payload?.subjects?.[0];
     const claimDigest = subject?.digest?.value;
     if (claimDigest) claimDigests.set(name, claimDigest);
-    const rivals = named.filter((rel) => isRival(rel, name));
+    const candidates = named.filter((rel) => isRival(rel, name));
     if (!claimDigest) {
-      entries.push({ name, fname, claimPath, attestation, state: "INVALID", source: null, candidates: rivals });
+      entries.push({ name, fname, claimPath, attestation, state: "INVALID", source: null, candidates });
       continue;
     }
     if (!named.length) {
       const orphan = { name, fname, claimPath, attestation, state: "ORPHAN", source: null };
-      entries.push(isCurrentName(name, subject.uri) ? orphan : legacy);
+      entries.push(isCurrentName(name, subject.uri, slugOpts(project)) ? orphan : legacy);
       continue;
     }
-    const candidates = rivals.length ? rivals : named;
     const covered = candidates.find((rel) => isCovered(rel, name));
-    const source = covered ?? (candidates.length === 1 ? candidates[0] : null);
+    const possible = candidates.length ? candidates : named;
+    const source = covered ?? (possible.length === 1 ? possible[0] : null);
     const state = covered ? "VALID" : source ? "STALE" : "AMBIGUOUS";
     entries.push({ name, fname, claimPath, attestation, state, source, candidates });
   }

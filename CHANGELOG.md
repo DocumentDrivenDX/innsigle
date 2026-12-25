@@ -40,17 +40,18 @@
   the current name of its document, or seal the document again and delete the
   file. `seal --stale` no longer migrates it, and no seal command changes or
   deletes it. `verify <file>` and `verify <url>` still accept it. A claim whose
-  document is gone counts as LEGACY, not ORPHAN, when its name does not end in a
-  content extension. `seal --out` into `.innsigle/public/claims/` accepts only
+  document is gone counts as LEGACY, not ORPHAN, when its signed `uri` does not
+  show that the name is a current one. `seal --out` into `.innsigle/public/claims/` accepts only
   the document's current name.
 
 ### Fixed
 
 - **Two documents with one claim name are refused:** `docs/a/b.md` and
   `docs/a-b.md` share the name `docs-a-b-md`. `seal` and `seal --all` now name
-  both and exit 5 before using a key or writing a file, and `seal --stale` leaves
-  the claim unchanged and exits 2. Rename one, or configure
-  `attestation_key.frontmatter`.
+  both and exit 5, and `seal --stale` exits 2, before using a key or writing a
+  file. Rename one, or configure `attestation_key.frontmatter`. With document
+  ids configured, an unchanged copy of a sealed document outside `content_globs`
+  counts too: remove the copy before sealing.
 - **One colophon-claim schema check everywhere:** `verify`, `verify --all`,
   `seal` and the browser verifier require `innsigle: "1"`, the colophon claim
   type, an absolute `issuer.key_url`, a sha256 subject digest and a known

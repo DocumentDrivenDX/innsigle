@@ -128,10 +128,16 @@ describe("documents with the same current claim name", () => {
     mkdirSync(join(repo, "docs/a"), { recursive: true });
     writeFileSync(join(repo, "docs/a/b.md"), "# nested\n");
     writeFileSync(join(repo, "docs/0.md"), "# sorts first\n");
-    let r = run(["seal", "docs/a/b.md"], { cwd: repo, env });
-    assert.equal(r.status, 0, r.stderr);
+    let r;
+    for (const file of ["docs/a/b.md", "docs/0.md"]) {
+      r = run(["seal", file], { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr);
+    }
+    writeFileSync(join(repo, "docs/0.md"), "# sorts first, stale\n");
     const claims = join(repo, ".innsigle/public/claims");
     const attPath = join(claims, "docs-a-b-md.attestation.json");
+    const stalePath = join(claims, "docs-0-md.attestation.json");
+    const staleBefore = readFileSync(stalePath, "utf8");
     let before = readFileSync(attPath, "utf8");
     const listing = readdirSync(claims);
     writeFileSync(join(repo, "docs/a-b.md"), "# flat\n");
@@ -144,6 +150,7 @@ describe("documents with the same current claim name", () => {
       assert.match(r.stderr, /docs\/a-b\.md/);
       assert.match(r.stderr, /docs\/a\/b\.md/);
       assert.equal(readFileSync(attPath, "utf8"), before);
+      assert.equal(readFileSync(stalePath, "utf8"), staleBefore);
       assert.deepEqual(readdirSync(claims), listing);
       assert.doesNotMatch(readFileSync(opLog, "utf8"), /read op:\/\//);
     };
@@ -185,6 +192,18 @@ describe("documents with the same current claim name", () => {
       assert.equal(r.status, 0, r.stderr + r.stdout);
       assert.match(r.stdout, /^VALID docs\/README\.md \(README-md\.attestation\.json\)$/m);
     }
+
+    mkdirSync(join(repo, "a"));
+    writeFileSync(join(repo, "a/b.md"), "# nested\n");
+    r = run(["seal", "a/b.md"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(join(repo, "a/b.md"), "# nested, edited\n");
+    writeFileSync(join(repo, "a-b.md"), "# flat\n");
+    writeFileSync(join(repo, "docs/README.md"), "# docs, edited again\n");
+    r = run(["seal", "--stale"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /ok: resealed docs\/README\.md/);
+    assert.match(r.stderr, /skip \(.*\): a-b-md\.attestation\.json/);
     rmSync(repo, { recursive: true, force: true });
   });
 });

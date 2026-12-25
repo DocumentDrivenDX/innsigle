@@ -291,6 +291,11 @@ describe("stable document id keying", () => {
     const out = join(repo, "two.json");
     assert.equal(runSeal(["docs/two.md", "--out", out], { nowIso: clock(T0), ...quiet }), 5);
     assert.equal(existsSync(out), false);
+
+    writeFileSync(join(repo, "docs/two.md"), "---\ncomposition: mixed\nddx:\n  id: t-md\n---\n\nho\n");
+    writeFileSync(join(repo, "id-t.md"), "no id, and the path name id-t-md\n");
+    assert.equal(runSeal(["docs/two.md"], { nowIso: clock(T0), ...quiet }), 5);
+    assert.equal(runSeal(["docs/two.md", "--out", out], { nowIso: clock(T0), ...quiet }), 0);
   });
 
   it("content digest is the SHA-256 of the exact bytes, front matter included", () => {

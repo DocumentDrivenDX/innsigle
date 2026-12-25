@@ -166,12 +166,20 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     assert.match(r.stdout, /^VALID x\.html \(x-html\.attestation\.json\)$/m);
     assert.match(r.stdout, line);
 
+    writeFileSync(join(repo, "foo-html.html"), "<html>foo</html>\n");
+    seal(repo, env, "foo-html.html");
+    const looksCurrent = join(claims, "foo-html.attestation.json");
+    renameSync(join(claims, "foo-html-html.attestation.json"), looksCurrent);
+    unlinkSync(join(repo, "foo-html.html"));
+
     renameSync(join(repo, "x.html"), join(repo, "y.html"));
     r = run(["seal", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, line);
     assert.match(r.stderr, /removed orphan claim: x-html\.attestation\.json/);
     assert.equal(readFileSync(legacy, "utf8"), before);
+    assert.match(r.stderr, /^LEGACY - \(foo-html\.attestation\.json\)/m);
+    unlinkSync(looksCurrent);
     unlinkSync(legacy);
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr + r.stdout);
