@@ -5,10 +5,7 @@ Innsigle is zero-dependency ESM and works cleanly with any Node/Bun static site 
 ## Eleventy (`.eleventy.js`)
 
 ```js
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import { sha256Hex } from "innsigle/src/crypto.mjs";
-import { attestationSlug, loadProject, slugOpts } from "innsigle/src/config.mjs";
+import { loadPageSeal } from "innsigle/src/page-seal.mjs";
 import { renderColophonHtml } from "innsigle/src/site-pages.mjs";
 
 export default function (eleventyConfig) {
@@ -16,24 +13,14 @@ export default function (eleventyConfig) {
   eleventyConfig.addPassthroughCopy({ ".innsigle/public": ".well-known/innsigle" });
 
   eleventyConfig.addShortcode("innsigleColophon", function (inputPath) {
-    const project = loadProject();
-    if (!project || !inputPath || !existsSync(inputPath)) return "";
-    const slug = attestationSlug(project.repoRoot, inputPath, slugOpts(project));
-    const attPath = join(project.claimsDir, `${slug}.attestation.json`);
-    if (!existsSync(attPath)) return "";
-    const attestation = JSON.parse(readFileSync(attPath, "utf8"));
-    const digest = sha256Hex(readFileSync(inputPath));
-    if (attestation?.payload?.subjects?.[0]?.digest?.value !== digest) return "";
-    const keysDoc = existsSync(project.keysPath)
-      ? JSON.parse(readFileSync(project.keysPath, "utf8"))
-      : null;
+    // Verifies signature, key status and source bytes; warns and renders nothing on failure.
+    const seal = loadPageSeal(inputPath);
+    if (!seal.ok) return "";
     return renderColophonHtml({
-      attestation,
-      slug,
+      ...seal,
       assetBase: "/assets/marks",
-      attHref: `/.well-known/innsigle/claims/${slug}.attestation.json`,
+      attHref: `/.well-known/innsigle/claims/${seal.slug}.attestation.json`,
       keysHref: "/.well-known/innsigle/keys.json",
-      keysDoc,
       sourceRel: inputPath,
     });
   });

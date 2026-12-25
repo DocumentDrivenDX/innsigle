@@ -71,6 +71,21 @@ export function formatIssuerCard({ issuerName, keyId, keyUrl, howUrl }) {
   return lines.join("\n");
 }
 
+/** The key_id for `publicKey`, or null (reported) when it or `suppliedId` is wrong. */
+function boundKeyId(publicKey, suppliedId, err) {
+  const raw = b64urlDecode(publicKey);
+  if (raw.length !== 32) {
+    err("INVALID: --public-key must decode to 32 raw Ed25519 bytes");
+    return null;
+  }
+  const keyId = keyIdFromPublicKey(raw);
+  if (suppliedId !== undefined && suppliedId !== keyId) {
+    err(`INVALID: --key-id does not match the fingerprint of --public-key (expected ${keyId})`);
+    return null;
+  }
+  return keyId;
+}
+
 export function cmdKeysTemplate(args, deps = {}) {
   const nowIso = deps.nowIso || nowIsoDefault;
   const err = deps.err || ((s) => console.error(s));
@@ -84,6 +99,7 @@ export function cmdKeysTemplate(args, deps = {}) {
     );
     return EXIT.usage;
   }
+  if (!boundKeyId(publicKey, keyId, err)) return EXIT.badKey;
   const role = arg(args, "--role");
   const entry = {
     key_id: keyId,
@@ -151,12 +167,8 @@ export function cmdKeysAdd(args, deps = {}) {
     keyId = pub.keyId;
   } else if (arg(args, "--public-key")) {
     publicKeyB64 = arg(args, "--public-key");
-    const raw = b64urlDecode(publicKeyB64);
-    if (raw.length !== 32) {
-      err("INVALID: --public-key must decode to 32 raw Ed25519 bytes");
-      return EXIT.badKey;
-    }
-    keyId = arg(args, "--key-id") || keyIdFromPublicKey(raw);
+    keyId = boundKeyId(publicKeyB64, arg(args, "--key-id"), err);
+    if (!keyId) return EXIT.badKey;
   } else {
     err(
       "Usage: innsigle keys add (--public-key <b64url> | --from-key <priv.pem> | --generate) [--role human|build] [--label <name>]",

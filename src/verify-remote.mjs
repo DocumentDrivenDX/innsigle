@@ -1,8 +1,8 @@
 /**
  * Online verification & ADR-003 Web of Trust (D2 + D5).
  *
- * - Fetches remote content, embedded `application/innsigle+json` attestations,
- *   or `.well-known/innsigle/claims/...` documents when `innsigle verify` is
+ * - Fetches remote content, `.well-known/innsigle/claims/...` documents, or the
+ *   source seal a page embeds (reported, never VALID) when `innsigle verify` is
  *   given an http(s):// URL.
  * - Fetches issuer keys directly from the signed `payload.issuer.key_url`
  *   (ADR-003 D2) when `--keys` is an http(s) URL or omitted in remote mode.
@@ -313,7 +313,7 @@ export async function loadRemoteVerifyInputs(opts) {
  * Verify a single key-endorsement attestation against its endorser's keysDoc.
  * @param {object} att
  * @param {object} endorserKeysDoc
- * @returns {{ ok: boolean, endorserKeyId?: string, subjectKeyId?: string, subjectKeyUrl?: string, level?: string, purpose?: string }}
+ * @returns {{ ok: boolean, endorserKeyId?: string, endorserKeyUrl?: string, subjectKeyId?: string, subjectKeyUrl?: string, level?: string, purpose?: string }}
  */
 export function verifyEndorsementAttestation(att, endorserKeysDoc) {
   const pl = att?.payload;
@@ -342,6 +342,7 @@ export function verifyEndorsementAttestation(att, endorserKeysDoc) {
   return {
     ok: true,
     endorserKeyId: sb.key_id,
+    endorserKeyUrl: pl.issuer.key_url,
     subjectKeyId: e.subject_key_id,
     subjectKeyUrl: e.subject_key_url,
     level: e.level || "full",
@@ -349,8 +350,20 @@ export function verifyEndorsementAttestation(att, endorserKeysDoc) {
   };
 }
 
+function normalizedUrl(url) {
+  try {
+    return new URL(url).href;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * ADR-003 D5 normative Web of Trust BFS check from a verifier's pin set.
+ *
+ * A pin matches the target by key_id alone. Every endorsement hop matches both
+ * key_id and key_url, so transitive recognition requires `targetKeyUrl` (the
+ * signed `issuer.key_url` of the claim being checked).
  *
  * Accepts local endorsements (from `.innsigle/public/endorsements/` or passed
  * directly) and optionally fetches remote endorsement attestations referenced
@@ -372,6 +385,7 @@ export function verifyEndorsementAttestation(att, endorserKeysDoc) {
 export async function checkTrustPath(opts) {
   const {
     targetKeyId,
+    targetKeyUrl,
     pins = [],
     maxDepth = 3,
     keysDocs = [],
@@ -419,7 +433,7 @@ export async function checkTrustPath(opts) {
     }
   }
 
-  // Build adjacency list: endorserKeyId -> [{ subjectKeyId, subjectKeyUrl }]
+  // Build adjacency list: endorserKeyId -> verified endorsements, URLs normalized.
   const edges = new Map();
   for (const att of allAtts) {
     const endorserId = att?.payload?.issuer?.key_id;
@@ -437,29 +451,35 @@ export async function checkTrustPath(opts) {
     if (!doc) continue;
     const verified = verifyEndorsementAttestation(att, doc);
     if (!verified.ok) continue;
+    verified.endorserKeyUrl = normalizedUrl(verified.endorserKeyUrl);
+    verified.subjectKeyUrl = normalizedUrl(verified.subjectKeyUrl);
+    if (!verified.subjectKeyUrl) continue;
     if (!edges.has(verified.endorserKeyId)) edges.set(verified.endorserKeyId, []);
     edges.get(verified.endorserKeyId).push(verified);
   }
 
-  // BFS from pinSet up to maxDepth hops, rejecting cycles.
+  // BFS from pinSet up to maxDepth hops, rejecting cycles. A node is
+  // (key_id, key_url); a pin has no URL, so any endorsement it signed counts.
+  const targetUrl = normalizedUrl(targetKeyUrl);
   const queue = [];
   const visited = new Set();
   for (const p of pinSet) {
-    queue.push({ keyId: p, path: [p], depth: 0 });
-    visited.add(p);
+    queue.push({ keyId: p, keyUrl: null, path: [p], depth: 0 });
   }
   while (queue.length) {
     const cur = queue.shift();
     if (cur.depth >= maxDepth) continue;
     for (const edge of edges.get(cur.keyId) || []) {
+      if (cur.keyUrl && edge.endorserKeyUrl !== cur.keyUrl) continue;
       const next = edge.subjectKeyId;
-      if (visited.has(next)) continue;
+      const node = `${next} ${edge.subjectKeyUrl}`;
+      if (pinSet.has(next) || visited.has(node)) continue;
       const nextPath = [...cur.path, next];
-      if (next === targetKeyId) {
+      if (next === targetKeyId && edge.subjectKeyUrl === targetUrl) {
         return { recognized: true, mode: "transitive", path: nextPath };
       }
-      visited.add(next);
-      queue.push({ keyId: next, path: nextPath, depth: cur.depth + 1 });
+      visited.add(node);
+      queue.push({ keyId: next, keyUrl: edge.subjectKeyUrl, path: nextPath, depth: cur.depth + 1 });
     }
   }
 
