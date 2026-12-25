@@ -260,6 +260,7 @@ describe("key_id fingerprint binding: roles, reviews, derivations, widget, WoT",
 
     const trust = await checkTrustPath({
       targetKeyId: targetK.keyId,
+      targetKeyUrl: "https://target.example/keys.json",
       pins: [pinK.keyId],
       maxDepth: 3,
       keysDocs: [pinDocUnbound],
@@ -274,6 +275,7 @@ describe("key_id fingerprint binding: roles, reviews, derivations, widget, WoT",
     };
     const okTrust = await checkTrustPath({
       targetKeyId: targetK.keyId,
+      targetKeyUrl: "https://target.example/keys.json",
       pins: [pinK.keyId],
       maxDepth: 3,
       keysDocs: [pinDocBound],

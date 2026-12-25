@@ -5,8 +5,8 @@
 ### Added
 
 - **Online verification & Web of Trust (ADR-003 D2/D5):** `innsigle verify` now
-  accepts `https://` URLs directly (discovering `.well-known/innsigle/` or
-  embedded `application/innsigle+json` and fetching `issuer.key_url`),
+  accepts `https://` URLs directly (discovering `.well-known/innsigle/` claims
+  and fetching `issuer.key_url`),
   supports `--fetch-keys`, `--provenance <l2.json>`, and `--pin <key_id>` /
   `--max-depth <n>` transitive endorsement-graph verification.
 - **Bounded remote fetches for `verify <url>`:** every fetched content,
@@ -40,6 +40,23 @@
   what that file lists as verified for the claim as it is now. A site that does
   not add the verify step stops showing seals. Its build prints one line that
   names the command and does not fail.
+- **`verify <url>` always compares content bytes:** VALID requires the fetched
+  bytes to match the signed subject digest. A page that only embeds the seal of
+  its source file reports `content_mismatch` (exit 3) and says to verify the
+  source file with `--attestation`.
+- **Trust paths match key_id and key_url at every hop (ADR-003 D5):** `--pin`
+  recognizes a claim through endorsements only when the endorsed key URL equals
+  the claim's signed `issuer.key_url`, and follows an intermediate endorser only
+  under the URL it was endorsed with. Direct pins still match by key_id.
+- **`keys add` and `keys template` check `--key-id`:** an id that is not the
+  fingerprint of `--public-key` is refused with exit 4 and nothing is written.
+- **The browser verifier checks each review:** a reviewer is named, with the
+  state reviewed, stale or expired, only when the review's own signature, key
+  and human role verify. Other entries are shown as a count.
+- **Rendered seals are verified first:** the microsite build and the Eleventy and
+  Astro integrations show a colophon only when signature, key status and source
+  bytes verify (`loadPageSeal` in `src/page-seal.mjs`), and list only reviews
+  that verify. The Astro component now needs the `innsigle` package installed.
 - **One colophon-claim schema check everywhere:** `verify`, `verify --all`,
   `seal` and the browser verifier require `innsigle: "1"`, the colophon claim
   type, an absolute `issuer.key_url`, a sha256 subject digest and a known

@@ -1,9 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { b64url, generateEd25519 } from "../src/crypto.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const cli = join(root, "src/cli.mjs");
@@ -99,6 +101,41 @@ describe("innsigle CLI CONTRACT-001", () => {
     r = run(["verify", "--attestation", attPath, "--content", content, "--keys", keysPath]);
     assert.equal(r.status, 3, r.stderr);
     rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("keys add and keys template accept only a --key-id that matches --public-key", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "innsigle-key-id-"));
+    try {
+      const k = generateEd25519();
+      const other = generateEd25519();
+      const pub = b64url(k.publicKeyRaw);
+      const keysPath = join(tmp, "keys.json");
+      const empty = JSON.stringify({ innsigle_issuer: "1", keys: [] });
+      const add = (...extra) => run(["keys", "add", "--keys", keysPath, "--public-key", pub, ...extra]);
+
+      writeFileSync(keysPath, empty);
+      let r = add("--key-id", other.keyId);
+      assert.equal(r.status, 4, r.stderr);
+      assert.match(r.stderr, new RegExp(`INVALID: --key-id does not match the fingerprint of --public-key.*${k.keyId}`));
+      assert.equal(readFileSync(keysPath, "utf8"), empty);
+      for (const extra of [["--key-id", k.keyId], []]) {
+        writeFileSync(keysPath, empty);
+        r = add(...extra);
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(JSON.parse(readFileSync(keysPath, "utf8")).keys[0].key_id, k.keyId);
+      }
+
+      const out = join(tmp, "template.json");
+      r = run([
+        "keys", "template", "--issuer-id", "h", "--issuer-name", "H",
+        "--public-key", pub, "--key-id", other.keyId, "--out", out,
+      ]);
+      assert.equal(r.status, 4, r.stderr);
+      assert.match(r.stderr, new RegExp(k.keyId));
+      assert.equal(existsSync(out), false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("claim build rejects relative key_url (ADR-003)", () => {
