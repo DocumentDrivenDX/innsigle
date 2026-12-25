@@ -296,9 +296,8 @@ claim for `status`, `verify --all`, `doctor` and `seal`: they MUST report it as
 LEGACY, `verify --all` MUST fail on it, and `seal` MUST NOT reseal, move or
 delete it. `verify <file>` and `verify <url>` MAY still look it up. A claim that
 matches no document is ORPHAN, which `seal --all` removes, only when its signed
-`uri` is the default uri of a document with that claim name (under
-`content_root`, of a document with a file extension). Otherwise, including every
-`id-<id>` name, it is LEGACY too.
+`uri` is the default uri of a document with a file extension and that claim
+name. Otherwise, including every `id-<id>` name, it is LEGACY too.
 
 Documents with the same current name are rivals when they match `content_globs`
 (any file when none are configured) or the stored claim covers their bytes.

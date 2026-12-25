@@ -41,9 +41,10 @@
   file. `seal --stale` no longer migrates it, and no seal command changes or
   deletes it. `verify <file>` and `verify <url>` still accept it. `seal --all`
   removes a claim without a document only when its signed `uri` is the default
-  uri of a document with that claim name. Otherwise, including every `id-<id>`
-  name, the claim is kept and reported as LEGACY. `seal --out` into `.innsigle/public/claims/` accepts only
-  the document's current name.
+  uri of a document with a file extension and that claim name. Otherwise,
+  including every `id-<id>` name, the claim is kept and reported as LEGACY.
+  `seal --out` into `.innsigle/public/claims/` accepts only the document's
+  current name.
 
 ### Fixed
 

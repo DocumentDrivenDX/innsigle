@@ -166,18 +166,20 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     assert.match(r.stdout, /^VALID x\.html \(x-html\.attestation\.json\)$/m);
     assert.match(r.stdout, line);
 
+    mkdirSync(join(repo, "public"));
     const kept = [
-      ["foo-html", "html", "https://status.example/foo-html.html"],
-      ["foo-md", "md", "https://example.org/foo.md"],
-      ["about-us", "md", "https://status.example/about/"],
-      ["id-guide", "md", "https://status.example/guide/"],
-    ].map(([base, ext, uri]) => {
-      const file = join(repo, `${base}.${ext}`);
+      ["foo-html", "foo-html.html", "https://status.example/foo-html.html"],
+      ["foo-md", "foo-md.md", "https://example.org/foo.md"],
+      ["about-us", "about-us.md", "https://status.example/about/"],
+      ["id-guide", "id-guide.md", "https://status.example/guide/"],
+      ["LICENSE", "public/LICENSE", "https://status.example/LICENSE"],
+    ].map(([base, source, uri]) => {
+      const file = join(repo, source);
       writeFileSync(file, `${base}\n`);
       r = run(["seal", file, "--kind", "human-authored", "--uri", uri], { cwd: repo, env });
       assert.equal(r.status, 0, r.stderr);
       const path = join(claims, `${base}.attestation.json`);
-      renameSync(join(claims, `${base}-${ext}.attestation.json`), path);
+      renameSync(join(claims, `${source.replace(/\W/g, "-")}.attestation.json`), path);
       unlinkSync(file);
       return { base, path, bytes: readFileSync(path, "utf8") };
     });

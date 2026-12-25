@@ -300,10 +300,9 @@ export function attestationSlug(repoRoot, contentPath, opts = {}) {
 
 /**
  * Whether a claim whose document is gone is proven to have a current name: its
- * signed uri must be the default uri of a document path that has this claim
- * name. An `id-<id>` name can never be proven, because the uri does not hold
- * the id. Under content_root `/about/` stands for `about.md`, never for a file
- * `about`, whose claim name is the legacy name of `about.md`.
+ * signed uri must be the default uri of a document with a file extension and
+ * this claim name. An `id-<id>` name can never be proven, because the uri does
+ * not hold the id.
  * @param {ReturnType<typeof loadProject>} project
  * @param {string} name claim filename without .attestation.json
  * @param {string | undefined} uri signed subject uri
@@ -318,13 +317,14 @@ export function isCurrentName({ config, repoRoot }, name, uri) {
   const candidates = contentRoot
     ? [path, `curated/${path}`, `generated/${path.replace(/^reference\//, "")}`]
         .flatMap((p) => [p, `${p}.md`, `${p}/index.md`])
-        .filter((p) => extname(p))
         .map((p) => join(root, contentRoot, p))
     : ["", "public", "_site", "dist", "site"]
         .flatMap((dir) => [join(root, dir, path), join(root, dir, path, "index.html")]);
   return candidates.some(
     (p) =>
-      guessContentUri(config, root, p) === uri && attestationSlug(root, p, { contentRoot }) === name,
+      extname(p) &&
+      guessContentUri(config, root, p) === uri &&
+      attestationSlug(root, p, { contentRoot }) === name,
   );
 }
 
