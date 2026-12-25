@@ -199,15 +199,13 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     );
     r = run(["seal", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, line);
     assert.match(r.stderr, /removed orphan claim: x-html\.attestation\.json/);
-    assert.equal(readFileSync(legacy, "utf8"), before);
-    for (const { base, path, bytes } of kept) {
-      assert.match(r.stderr, new RegExp(`^LEGACY - \\(${base}\\.attestation\\.json\\)`, "m"));
+    for (const { base, path, bytes } of [{ base: "x", path: legacy, bytes: before }, ...kept]) {
+      const gone = `LEGACY - (${base}.attestation.json): no document has this claim name: if its document is gone, delete this file; if the document still exists, seal it again and then delete this file`;
+      assert.ok(r.stderr.split("\n").includes(gone), r.stderr);
       assert.equal(readFileSync(path, "utf8"), bytes);
       unlinkSync(path);
     }
-    unlinkSync(legacy);
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr + r.stdout);
 

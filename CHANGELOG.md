@@ -43,6 +43,7 @@
   removes a claim without a document only when its signed `uri` is the default
   uri of a document with a file extension and that claim name. Otherwise,
   including every `id-<id>` name, the claim is kept and reported as LEGACY.
+  The line for a claim that no document has by name says to delete it if its document is gone.
   `seal --out` into `.innsigle/public/claims/` accepts only the document's
   current name.
 

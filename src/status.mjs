@@ -173,7 +173,8 @@ export function globToRegExp(glob) {
  *
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
- *   sha256?: string, attestation?: any, state: string, source: string | null, candidates?: string[] }>,
+ *   sha256?: string, attestation?: any, state: string, source: string | null, candidates?: string[],
+ *   oldName?: boolean }>,
  *   unsealed: string[], rivalsOf: (path: string) => string[] }}
  */
 export function collectStatus(project) {
@@ -227,7 +228,7 @@ export function collectStatus(project) {
     const named = [...(byName.get(name)?.values() ?? [])];
     const legacy = { name, fname, claimPath, sha256, state: "LEGACY", source: null };
     if (!named.length && legacyNames.has(fname)) {
-      entries.push(legacy);
+      entries.push({ ...legacy, oldName: true });
       continue;
     }
     const subject = attestation?.payload?.subjects?.[0];
@@ -270,7 +271,10 @@ function nowIsoDefault() {
 export function formatLine(e) {
   const line = `${e.state} ${e.source || "-"} (${e.fname})`;
   if (e.state !== "LEGACY") return line;
-  return `${line}: rename it to the current name of its document, or seal the document again and delete this file`;
+  const fix = e.oldName
+    ? "rename it to the current name of its document, or seal the document again and delete this file"
+    : "no document has this claim name: if its document is gone, delete this file; if the document still exists, seal it again and then delete this file";
+  return `${line}: ${fix}`;
 }
 
 /**
