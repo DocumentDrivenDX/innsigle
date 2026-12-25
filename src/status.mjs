@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import { basename, join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import { attestationSlug, findRepoRoot, loadProject, PATHS, slugOpts } from "./config.mjs";
+import { validateColophonPayload } from "./colophon-claim.mjs";
 import { validateHumanInput } from "./provenance/index.mjs";
 import {
   annotateReviews,
@@ -21,7 +22,7 @@ const SKIP_DIRS = new Set([".git", "node_modules", ".innsigle"]);
  */
 export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   const payload = attestation?.payload;
-  if (!payload?.innsigle || !attestation?.signatures?.length) {
+  if (!payload?.innsigle || !Array.isArray(attestation.signatures) || !attestation.signatures.length) {
     return { ok: false, reason: "schema" };
   }
   const sigBlock = attestation.signatures[0];
@@ -62,6 +63,16 @@ export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   }
   if (!ok) return { ok: false, reason: "bad_signature" };
   return keyStatus.note ? { ok: true, note: keyStatus.note } : { ok: true };
+}
+
+/**
+ * checkAttestation for a colophon claim: its schema must hold first.
+ * @param {{ attestation: object, keysDoc: object, contentBytes?: Buffer }} p
+ * @returns {{ ok: boolean, reason?: string, note?: string }}
+ */
+export function checkColophonAttestation(p) {
+  const problem = validateColophonPayload(p.attestation?.payload);
+  return problem ? { ok: false, reason: `schema: ${problem}` } : checkAttestation(p);
 }
 
 /**
@@ -167,11 +178,12 @@ function sourceFromUri(repoRoot, uri, claimName, slugOf) {
  * to a source file. States: VALID | STALE | ORPHAN | AMBIGUOUS (plus INVALID
  * for unparsable claim files). AMBIGUOUS means several files share the claim's
  * slug/legacy key and none matches the claim digest — never resolved by guess.
+ * `attestation` is undefined only for a file that is not JSON.
  * Also lists UNSEALED files for config.content_globs.
  *
  * @param {ReturnType<typeof loadProject>} project
  * @returns {{ entries: Array<{ name: string, fname: string, claimPath: string,
- *   sha256?: string, attestation: object | null, state: string, source: string | null }>,
+ *   sha256?: string, attestation: any, state: string, source: string | null }>,
  *   unsealed: string[] }}
  */
 export function collectStatus(project) {
@@ -201,13 +213,13 @@ export function collectStatus(project) {
     const name = fname.slice(0, -".attestation.json".length);
     const claimPath = join(claimsDir, fname);
     let sha256;
-    let attestation = null;
+    let attestation;
     try {
       const claimBytes = readFileSync(claimPath);
       sha256 = sha256Hex(claimBytes);
       attestation = JSON.parse(claimBytes.toString("utf8"));
     } catch {
-      attestation = null;
+      attestation = undefined;
     }
     if (!attestation?.payload?.subjects?.[0]?.digest?.value) {
       entries.push({ name, fname, claimPath, sha256, attestation, state: "INVALID", source: null });
@@ -386,7 +398,10 @@ export function runVerifyAll(args, deps = {}) {
   const results = {};
   for (const e of entries) {
     let state = e.state;
-    if (state === "VALID") {
+    const problem = e.attestation !== undefined && validateColophonPayload(e.attestation?.payload);
+    if (problem) {
+      state = `INVALID(schema: ${problem})`;
+    } else if (state === "VALID") {
       const contentBytes = readFileSync(join(project.repoRoot, e.source));
       const check = checkAttestation({ attestation: e.attestation, keysDoc, contentBytes });
       if (!check.ok) state = `INVALID(${check.reason})`;

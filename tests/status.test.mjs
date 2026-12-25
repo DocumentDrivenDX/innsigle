@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { REVIEW_TYPE } from "../src/review.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const cli = join(root, "src/cli.mjs");
@@ -176,6 +177,51 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.notEqual(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /INVALID\(bad_signature\) s\.html/);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("verify --all fails on a signed review claim stored as a content claim", () => {
+    const { repo, env } = setupRepo("claimtype");
+    writeFileSync(join(repo, "r.html"), "<html>r</html>\n");
+    seal(repo, env, "r.html");
+    assert.equal(run(["review", "r.html", "--yes"], { cwd: repo, env }).status, 0);
+    const attPath = join(repo, ".innsigle/public/claims/r-html.attestation.json");
+    const [review] = JSON.parse(readFileSync(attPath, "utf8")).reviews;
+    assert.equal(review.payload.type, REVIEW_TYPE);
+    writeFileSync(attPath, JSON.stringify(review));
+    const r = run(["verify", "--all"], { cwd: repo, env });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /INVALID\(schema: .*\) r\.html/);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("verify --all gives the schema reason whatever the digest state", () => {
+    const { repo, env } = setupRepo("schemareason");
+    const path = join(repo, "m.html");
+    const attPath = join(repo, ".innsigle/public/claims/m-html.attestation.json");
+    writeFileSync(path, "<html>m</html>\n");
+    seal(repo, env, "m.html");
+    const good = readFileSync(attPath, "utf8");
+    const verifyEdited = (edit) => {
+      const att = JSON.parse(good);
+      edit(att.payload);
+      writeFileSync(attPath, JSON.stringify(att));
+      return run(["verify", "--all"], { cwd: repo, env });
+    };
+
+    let r = verifyEdited((p) => { delete p.subjects[0].digest.value; });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /^INVALID\(schema: subject digest .*\) - \(m-html/m);
+
+    writeFileSync(path, "<html>m2</html>\n");
+    r = verifyEdited((p) => { delete p.colophon; });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /^INVALID\(schema: colophon .*\) m\.html/m);
+
+    writeFileSync(attPath, "null");
+    r = run(["verify", "--all"], { cwd: repo, env });
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stdout, /^INVALID\(schema: payload .*\) - \(m-html/m);
     rmSync(repo, { recursive: true, force: true });
   });
 });

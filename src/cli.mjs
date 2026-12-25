@@ -15,6 +15,7 @@ import {
 } from "./crypto.mjs";
 import { jcs } from "./canonical.mjs";
 import { loadConfig, loadProject, PATHS } from "./config.mjs";
+import { COLOPHON_TYPE, keyUrlProblem, validateColophonPayload } from "./colophon-claim.mjs";
 import { runInit } from "./init.mjs";
 import { runKeys } from "./keys-cli.mjs";
 import { readPrivateKeyPem } from "./onepassword.mjs";
@@ -159,19 +160,9 @@ function cmdKeygen(args) {
 
 /** ADR-003: absolute key_url for signed claims (https production; http/file test). */
 function assertAbsoluteKeyUrl(keyUrl) {
-  let u;
-  try {
-    u = new URL(keyUrl);
-  } catch {
-    console.error("INVALID: key_url must be absolute URL (ADR-003)");
-    process.exit(EXIT.badSchema);
-  }
-  if (u.protocol !== "https:" && u.protocol !== "http:" && u.protocol !== "file:") {
-    console.error("INVALID: key_url scheme must be https (or http/file for tests)");
-    process.exit(EXIT.badSchema);
-  }
-  if (!u.protocol || (!u.host && u.protocol !== "file:")) {
-    console.error("INVALID: key_url incomplete");
+  const problem = keyUrlProblem(keyUrl);
+  if (problem) {
+    console.error(`INVALID: ${problem}`);
     process.exit(EXIT.badSchema);
   }
   return keyUrl;
@@ -244,7 +235,7 @@ function cmdClaimBuild(args) {
   const keyUrl = assertAbsoluteKeyUrl(keyUrlRaw);
   const payload = {
     innsigle: "1",
-    type: "https://innsigle.dev/claim/colophon/v1",
+    type: COLOPHON_TYPE,
     issued_at: nowIso(),
     issuer: {
       id: issuerId,
@@ -435,7 +426,7 @@ async function cmdVerify(args) {
     }
   }
 
-  const payload = attestation.payload;
+  const payload = attestation?.payload;
   if (
     payload?.type === PLAIN_TYPE ||
     attestation?.type === PLAIN_TYPE ||
@@ -447,22 +438,14 @@ async function cmdVerify(args) {
     );
     process.exit(EXIT.badSchema);
   }
-  if (!payload?.innsigle || !attestation.signatures?.length) {
-    console.error("INVALID: schema");
+  const problem = validateColophonPayload(payload);
+  if (problem) {
+    console.error(`INVALID: schema: ${problem}`);
     process.exit(EXIT.badSchema);
   }
-  if (payload.type && payload.type !== "https://innsigle.dev/claim/colophon/v1") {
-    console.error(`INVALID: unexpected claim type ${payload.type}`);
+  if (!Array.isArray(attestation.signatures) || !attestation.signatures.length) {
+    console.error("INVALID: schema: missing signatures");
     process.exit(EXIT.badSchema);
-  }
-  if (!payload.issuer?.key_url) {
-    console.error("INVALID: missing issuer.key_url in signed payload");
-    process.exit(EXIT.badSchema);
-  }
-  try {
-    assertAbsoluteKeyUrl(payload.issuer.key_url);
-  } catch {
-    /* assertAbsoluteKeyUrl already exits */
   }
   if (!keys.keys && !keys.innsigle_issuer && !keys.innsigle_keys) {
     console.error("INVALID: issuer document schema");
@@ -487,7 +470,7 @@ async function cmdVerify(args) {
     console.error(`INVALID: ${keyStatus.reason}`);
     process.exit(EXIT.badKey);
   }
-  if (payload.colophon?.human_input !== undefined) {
+  if (payload.colophon.human_input !== undefined) {
     try {
       validateHumanInput(payload.colophon.human_input);
     } catch (e) {
@@ -505,10 +488,10 @@ async function cmdVerify(args) {
     process.exit(EXIT.badKey);
   }
   const contentHash = sha256Hex(contentBytes);
-  const subject = payload.subjects?.[0];
-  if (!embeddedSourceSeal && (!subject?.digest?.value || subject.digest.value !== contentHash)) {
+  const subject = payload.subjects[0];
+  if (!embeddedSourceSeal && subject.digest.value !== contentHash) {
     console.error("INVALID: content_mismatch");
-    console.error(`composition=${payload.colophon?.composition ?? "?"}`);
+    console.error(`composition=${payload.colophon.composition}`);
     process.exit(EXIT.contentMismatch);
   }
   let ok = false;
@@ -521,7 +504,7 @@ async function cmdVerify(args) {
     console.error("INVALID: bad_signature");
     process.exit(EXIT.badSig);
   }
-  const evidence = payload.colophon?.evidence;
+  const evidence = payload.colophon.evidence;
   const evidencePath = arg(args, "--evidence");
   if (args.includes("--evidence")) {
     if (!evidencePath || !evidence) {
@@ -536,7 +519,7 @@ async function cmdVerify(args) {
       process.exit(EXIT.contentMismatch);
     }
   }
-  const provRef = payload.colophon?.provenance;
+  const provRef = payload.colophon.provenance;
   const provPath = arg(args, "--provenance");
   if (args.includes("--provenance")) {
     if (!provPath || !provRef?.digest?.value) {
@@ -622,7 +605,9 @@ async function cmdVerify(args) {
       `trust=${trust.mode}${trust.path.length ? ` (${trust.path.join(" -> ")})` : ""}`,
     );
     if (!trust.recognized) {
-      console.error("INVALID: issuer key not recognized by --pin set");
+      console.error(
+        "INVALID: issuer key not recognized by --pin set (supply endorsements with --endorsements-dir <dir>)",
+      );
       process.exit(EXIT.badKey);
     }
   }

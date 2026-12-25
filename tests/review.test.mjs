@@ -1,8 +1,8 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { generateEd25519, b64url, sha256Hex, signPayload } from "../src/crypto.mjs";
@@ -439,6 +439,58 @@ describe("derivation across a build", () => {
     r = verifyTree(tree, ["--keys", join(noEnd, "keys.json")]);
     assert.equal(r.code, 4);
     assert.match(r.lines.join("\n"), /build_key_unendorsed/);
+  });
+
+  it("reads derivation inputs only inside the source root", () => {
+    const { repo, tree, build, quiet } = chain();
+    assert.equal(derive(["--tree", tree, "--from", "docs/a.md", "--output", "a/index.html"], quiet), 0);
+    publish(repo, tree);
+    const dpath = join(tree, ".well-known/innsigle/derivations/a-index-html.derivation.json");
+    const { payload } = JSON.parse(readFileSync(dpath, "utf8"));
+    const verifyInput = (path) => {
+      const p = structuredClone(payload);
+      p.derivation.inputs[0].path = path;
+      writeFileSync(dpath, JSON.stringify({
+        payload: p, payload_encoding: "json",
+        signatures: [{ key_id: build.keyId, alg: "ed25519", sig: b64url(signPayload(p, build.privateKeyPem)), signed_at: T0 }],
+      }));
+      return verifyTree(tree, ["--source-root", repo]);
+    };
+
+    // Same bytes as the reviewed source, so only the location is wrong.
+    const outside = mkdtempSync(join(tmpdir(), "innsigle-outside-"));
+    const file = join(outside, "a.md");
+    cpSync(join(repo, "docs/a.md"), file);
+    for (const path of [`docs/../../${basename(outside)}/a.md`, file]) {
+      const r = verifyInput(path);
+      assert.equal(r.code, 5, r.lines.join("\n"));
+      assert.match(r.lines.join("\n"), /schema: input\.path/);
+    }
+
+    symlinkSync(join(repo, "docs/a.md"), join(repo, "docs/inside.md"));
+    assert.equal(verifyInput("docs/inside.md").code, 0);
+    symlinkSync(file, join(repo, "docs/outside.md"));
+    const r = verifyInput("docs/outside.md");
+    assert.equal(r.code, 6, r.lines.join("\n"));
+    assert.match(r.lines.join("\n"), /docs\/outside\.md .*source_changed/);
+
+    for (const from of [file, "docs/outside.md"]) {
+      const errors = [];
+      assert.equal(
+        derive(["--tree", tree, "--from", from, "--output", "a/index.html"], { log() {}, err: (s) => errors.push(s) }),
+        1,
+      );
+      assert.match(errors.join("\n"), /outside the project/);
+    }
+
+    const alias = join(outside, "repo");
+    symlinkSync(repo, alias);
+    assert.equal(
+      derive(["--tree", tree, "--from", join(alias, "docs/a.md"), "--output", "a/index.html", "--require-review"], quiet),
+      0,
+    );
+    assert.equal(JSON.parse(readFileSync(dpath, "utf8")).payload.derivation.inputs[0].path, "docs/a.md");
+    rmSync(outside, { recursive: true, force: true });
   });
 
   it("an expired embedded review fails the chain", () => {
