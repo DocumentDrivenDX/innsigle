@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { b64url, generateEd25519, sha256Hex, signPayload } from "../src/crypto.mjs";
-import { checkAttestation } from "../src/status.mjs";
+import { checkAttestation, checkColophonAttestation } from "../src/status.mjs";
 import { checkReview, ENDORSEMENT_TYPE, makeRoles, REVIEW_TYPE } from "../src/review.mjs";
 import { checkDerivation, DERIVATION_TYPE } from "../src/derive.mjs";
 import { verifyEndorsementAttestation } from "../src/verify-remote.mjs";
@@ -46,7 +46,7 @@ const CASES = [
   ["unparsable issued_at, retired", retired, "soon", "retired_key"],
 ];
 
-function fixture(lifecycle, issuedAt, signedAt = issuedAt) {
+function fixture(lifecycle, issuedAt, signedAt = issuedAt, edit = () => {}) {
   const k = generateEd25519();
   const contentBytes = Buffer.from("<p>hi</p>\n");
   const payload = {
@@ -57,6 +57,7 @@ function fixture(lifecycle, issuedAt, signedAt = issuedAt) {
     subjects: [{ digest: { alg: "sha256", value: sha256Hex(contentBytes) } }],
     colophon: { schema_version: "1", composition: "human-authored", ingredients: [{ kind: "human", name: "Ada" }] },
   };
+  edit(payload);
   return {
     contentBytes,
     attestation: {
@@ -81,6 +82,60 @@ async function loadWidget(dir) {
   globalThis.document ??= { getElementById: () => null };
   return (await import(pathToFileURL(join(dir, "verify-widget.js")).href)).verifyAttestationInBrowser;
 }
+
+function cliVerify(dir, f) {
+  const paths = { attestation: join(dir, "att.json"), keys: join(dir, "keys.json"), content: join(dir, "page.html") };
+  writeFileSync(paths.attestation, JSON.stringify(f.attestation));
+  writeFileSync(paths.keys, JSON.stringify(f.keysDoc));
+  writeFileSync(paths.content, f.contentBytes);
+  return spawnSync(
+    process.execPath,
+    [join(root, "src/cli.mjs"), "verify", "--attestation", paths.attestation, "--keys", paths.keys, "--content", paths.content],
+    { cwd: dir, encoding: "utf8" },
+  );
+}
+
+// [name, edit made before signing, expected problem or null]
+const SCHEMA_CASES = [
+  ["well-formed claim", () => {}, null],
+  ["review type", (p) => { p.type = REVIEW_TYPE; }, /type/],
+  ["missing type", (p) => { delete p.type; }, /type/],
+  ["innsigle not \"1\"", (p) => { p.innsigle = "2"; }, /innsigle/],
+  ["relative key_url", (p) => { p.issuer.key_url = "/keys.json"; }, /key_url/],
+  ["key_url scheme", (p) => { p.issuer.key_url = "ftp://h.example/keys.json"; }, /key_url scheme/],
+  ["digest alg not sha256", (p) => { p.subjects[0].digest.alg = "sha512"; }, /digest/],
+  ["missing colophon", (p) => { delete p.colophon; }, /colophon/],
+  ["unknown composition", (p) => { p.colophon.composition = "unknown"; }, /composition/],
+];
+
+describe("colophon claim schema: library, CLI and browser verifier agree", () => {
+  let dir;
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "innsigle-claim-schema-"));
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  for (const [name, edit, problem] of SCHEMA_CASES) {
+    it(name, async () => {
+      const f = fixture({}, BEFORE, BEFORE, edit);
+      const verifyInBrowser = await loadWidget(dir);
+      for (const res of [checkColophonAttestation(f), await verifyInBrowser(f)]) {
+        assert.equal(res.ok, problem === null, res.reason);
+        if (problem) {
+          assert.match(res.reason, /^schema: /);
+          assert.match(res.reason, problem);
+        }
+      }
+      const run = cliVerify(dir, f);
+      assert.equal(run.status, problem ? 5 : 0, run.stderr + run.stdout);
+      if (problem) {
+        assert.doesNotMatch(run.stdout, /VALID/);
+        assert.match(run.stderr, /^INVALID: schema: /);
+        assert.match(run.stderr, problem);
+      }
+    });
+  }
+});
 
 describe("key status: library and browser verifier agree", () => {
   let dir;
@@ -169,16 +224,7 @@ describe("key status: each caller decides from the signed issued_at", () => {
       });
 
       it(`CLI verify: ${title}`, () => {
-        const f = fixture(lifecycle, issuedAt, signedAt);
-        const paths = { attestation: join(dir, "att.json"), keys: join(dir, "keys.json"), content: join(dir, "page.html") };
-        writeFileSync(paths.attestation, JSON.stringify(f.attestation));
-        writeFileSync(paths.keys, JSON.stringify(f.keysDoc));
-        writeFileSync(paths.content, f.contentBytes);
-        const run = spawnSync(
-          process.execPath,
-          [join(root, "src/cli.mjs"), "verify", "--attestation", paths.attestation, "--keys", paths.keys, "--content", paths.content],
-          { cwd: dir, encoding: "utf8" },
-        );
+        const run = cliVerify(dir, fixture(lifecycle, issuedAt, signedAt));
         assert.equal(run.status, ok ? 0 : 4, run.stderr + run.stdout);
         if (!ok) assert.match(run.stderr, new RegExp(`INVALID: ${reason}`));
       });

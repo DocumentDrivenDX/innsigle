@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
 import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
+import { validateColophonPayload } from "./colophon-claim.mjs";
 import { validateHumanInput } from "./provenance/index.mjs";
 import {
   annotateReviews,
@@ -61,6 +62,16 @@ export function checkAttestation({ attestation, keysDoc, contentBytes }) {
   }
   if (!ok) return { ok: false, reason: "bad_signature" };
   return keyStatus.note ? { ok: true, note: keyStatus.note } : { ok: true };
+}
+
+/**
+ * checkAttestation for a colophon claim: its schema must hold first.
+ * @param {{ attestation: object, keysDoc: object, contentBytes?: Buffer }} p
+ * @returns {{ ok: boolean, reason?: string, note?: string }}
+ */
+export function checkColophonAttestation(p) {
+  const problem = validateColophonPayload(p.attestation?.payload);
+  return problem ? { ok: false, reason: `schema: ${problem}` } : checkAttestation(p);
 }
 
 /**
@@ -376,7 +387,7 @@ export function runVerifyAll(args, deps = {}) {
     let state = e.state;
     if (state === "VALID") {
       const contentBytes = readFileSync(join(project.repoRoot, e.source));
-      const check = checkAttestation({ attestation: e.attestation, keysDoc, contentBytes });
+      const check = checkColophonAttestation({ attestation: e.attestation, keysDoc, contentBytes });
       if (!check.ok) state = `INVALID(${check.reason})`;
     }
     if (state !== "VALID") failures++;
