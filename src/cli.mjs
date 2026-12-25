@@ -80,6 +80,7 @@ Common (uses .innsigle/ + local key or 1Password + optional ~/.config/innsigle/c
   innsigle doctor [--hugo] [site-dir]  # check config, keys, claims (and Hugo wiring)
   innsigle --version                   # pin without a wrapper script
   innsigle verify --all                # CI gate: nonzero if anything not VALID
+  innsigle verify --all --write-results  # run before a Hugo or Quarto build: seals show only if verified
 
 Low-level:
   innsigle keygen --out-dir <dir>

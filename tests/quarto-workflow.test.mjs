@@ -54,6 +54,10 @@ describe("Quarto × Innsigle workflow (e2e)", () => {
     function innsigle(args) {
       return run(process.execPath, [cli, ...args]);
     }
+    function verifyClaims() {
+      const v = innsigle(["verify", "--all", "--write-results"]);
+      assert.equal(v.status, 0, v.stdout + v.stderr);
+    }
 
     // --- scaffold a tiny Quarto website wired to the vendored integration
     writeFileSync(
@@ -139,10 +143,18 @@ describe("Quarto × Innsigle workflow (e2e)", () => {
     );
     assert.equal(claims.length, 1, `expected one attestation, got ${claims}`);
 
-    // --- render: colophon footer present, public tree published
+    // --- no verify step: no footer, and one line that names the command
     r = run("quarto", ["render"]);
     assert.equal(r.status, 0, r.stderr + r.stdout);
     let html = readFileSync(join(proj, "_site/index.html"), "utf8");
+    assert.doesNotMatch(html, /innsigle-colophon/);
+    assert.equal((r.stderr + r.stdout).match(/innsigle verify --all --write-results/g)?.length, 1);
+
+    // --- render: colophon footer present, public tree published
+    verifyClaims();
+    r = run("quarto", ["render"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    html = readFileSync(join(proj, "_site/index.html"), "utf8");
     assert.match(html, /innsigle-colophon/);
     assert.match(html, /model-primary/);
     assert.match(html, /Quarto Test/);
@@ -188,6 +200,7 @@ describe("Quarto × Innsigle workflow (e2e)", () => {
       join(keyDir, "ed25519.priv.pem"),
     ]);
     assert.equal(r.status, 0, r.stderr);
+    verifyClaims();
     r = run("quarto", ["render"]);
     assert.equal(r.status, 0, r.stderr + r.stdout);
     html = readFileSync(join(proj, "_site/index.html"), "utf8");
@@ -201,11 +214,26 @@ describe("Quarto × Innsigle workflow (e2e)", () => {
       join(proj, ".innsigle/public/claims", claims[0]),
       join(proj, ".innsigle/public/claims", slugName),
     );
+    verifyClaims();
     r = run("quarto", ["render"]);
     assert.equal(r.status, 0, r.stderr + r.stdout);
     html = readFileSync(join(proj, "_site/index.html"), "utf8");
     assert.match(html, /innsigle-colophon/);
     assert.match(html, new RegExp(`claims/${slugName}`));
+
+    // --- a claim whose signature does not verify: no footer
+    const claimPath = join(proj, ".innsigle/public/claims", slugName);
+    const goodClaim = readFileSync(claimPath, "utf8");
+    const badClaim = JSON.parse(goodClaim);
+    badClaim.payload.issuer.name = "Changed Name";
+    writeFileSync(claimPath, JSON.stringify(badClaim));
+    r = innsigle(["verify", "--all", "--write-results"]);
+    assert.match(r.stdout, /INVALID\(bad_signature\)/);
+    r = run("quarto", ["render"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.doesNotMatch(readFileSync(join(proj, "_site/index.html"), "utf8"), /innsigle-colophon/);
+    writeFileSync(claimPath, goodClaim);
+    verifyClaims();
 
     // --- edit source without re-sealing: warning, no footer
     appendFileSync(join(proj, "index.qmd"), "\nEdited after sealing.\n");

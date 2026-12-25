@@ -1,7 +1,8 @@
 # Innsigle × Hugo
 
 Seal your source markdown, publish the issuer document at a stable URL, and
-render a colophon on each page that proves the seal still matches the source.
+render a colophon on each page whose seal was verified and still matches the
+source.
 
 ## Quick start
 
@@ -11,8 +12,17 @@ innsigle init --onepassword --hugo \
   --content-root content
 innsigle seal --all
 innsigle doctor --hugo      # check the wiring before you trust it
+innsigle verify --all --write-results   # before every build
 hugo
 ```
+
+Hugo cannot check a signature, so the verify step does it and writes
+`.innsigle/public/verified.json`. **A site that does not add the verify step
+stops showing seals.** The build then prints one warning that names the command
+and does not fail. An entry counts only for the claim file as it was when
+checked, so run the step again after sealing or reviewing. It exits nonzero when
+any claim is not VALID and writes the file either way. The file is a build
+product: do not commit it.
 
 `--hugo` copies the partials and CSS into your site, creates `static/` if it
 is missing, writes a theme adapter where your theme expects one, and appends
@@ -121,6 +131,11 @@ Each case emits a build warning naming the file:
 - the digest no longer matches — the page was edited after sealing; run
   `innsigle seal --all`
 - an unsupported digest algorithm
+- the claim did not verify; `innsigle verify --all` prints the reason
+
+A human review whose own signature did not verify is left out in the same way.
+When the results file is missing or older than a claim, one warning covers the
+whole build: run `innsigle verify --all --write-results`.
 
 A page with no claim at all is silent unless `warnUnsealed` is set.
 
@@ -137,12 +152,12 @@ page's declared composition against what its seal says.
 
 ## CI
 
-Claims are committed, so CI only needs to verify:
+Claims are committed, so CI only needs to verify before the Hugo build:
 
 ```sh
-innsigle verify --all
+innsigle verify --all --write-results
 ```
 
 If you use the two-key split (ADR-004), generated pages are sealed in CI with
-`innsigle seal --all --role build` before the Hugo build, using the build key
+`innsigle seal --all --role build` before the verify step, using the build key
 from a repository secret.

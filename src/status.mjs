@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { b64urlDecode, checkKeyStatus, keyIdFromPublicKey, sha256Hex, verifyPayload } from "./crypto.mjs";
-import { attestationSlug, loadProject, slugOpts } from "./config.mjs";
+import { attestationSlug, loadProject, PATHS, slugOpts } from "./config.mjs";
 import { validateHumanInput } from "./provenance/index.mjs";
 import {
   annotateReviews,
   reviewColumnWanted,
   reviewLabel,
+  writeJsonAtomic,
 } from "./review.mjs";
 
 /** Directories never scanned for content sources. */
@@ -341,7 +342,9 @@ export function runStatus(args, deps = {}) {
 /**
  * innsigle verify --all — CI gate. Signature-verifies every VALID claim
  * against .innsigle/public/keys.json; exits nonzero if anything is not VALID
- * (STALE, ORPHAN, INVALID, bad signature, or UNSEALED content).
+ * (STALE, ORPHAN, INVALID, bad signature, or UNSEALED content). With
+ * --write-results it also records the outcome per claim file, keyed to that
+ * file's digest, in .innsigle/public/verified.json for the site templates.
  * @returns {number} exit code
  */
 export function runVerifyAll(args, deps = {}) {
@@ -372,6 +375,7 @@ export function runVerifyAll(args, deps = {}) {
   }
   let failures = 0;
   let reviewFailures = 0;
+  const results = {};
   for (const e of entries) {
     let state = e.state;
     if (state === "VALID") {
@@ -379,7 +383,15 @@ export function runVerifyAll(args, deps = {}) {
       const check = checkAttestation({ attestation: e.attestation, keysDoc, contentBytes });
       if (!check.ok) state = `INVALID(${check.reason})`;
     }
-    if (state !== "VALID") failures++;
+    const verified = state === "VALID";
+    if (!verified) failures++;
+    results[e.fname] = {
+      sha256: sha256Hex(readFileSync(e.claimPath)),
+      verified,
+      reviews: verified
+        ? (e.review?.results ?? []).flatMap((r, i) => (r.state === "REVIEW-INVALID" ? [] : [i]))
+        : [],
+    };
     let line = e.source ? `${state} ${e.source} (${e.fname})` : `${state} - (${e.fname})`;
     if (showReview && e.review) {
       line += ` ${reviewLabel(e)}`;
@@ -394,6 +406,9 @@ export function runVerifyAll(args, deps = {}) {
   for (const rel of unsealed) {
     failures++;
     out(`UNSEALED ${rel}`);
+  }
+  if (args.includes("--write-results")) {
+    writeJsonAtomic(join(project.repoRoot, PATHS.verified), { innsigle_verified: "1", claims: results });
   }
   if (failures) {
     err(`INVALID: ${failures} claim(s)/file(s) not VALID`);

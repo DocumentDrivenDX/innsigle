@@ -624,6 +624,9 @@ innsigle verify --all              # CI gate
 Hugo: mount \`.innsigle/public\` at \`static/.well-known/innsigle\` and use
 \`integrations/hugo/layouts/_partials/innsigle-colophon.html\`.
 
+Hugo and Quarto templates show only seals the last check verified. Run
+\`innsigle verify --all --write-results\` before every site build.
+
 ## Model-by-default and update hygiene
 
 Innsigle assumes unmarked content is **\`model-primary\`** so introducing it adds

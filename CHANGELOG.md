@@ -33,6 +33,12 @@
 
 ### Fixed
 
+- **Hugo and Quarto show a seal or a review only when its signature was
+  checked:** run `innsigle verify --all --write-results` before every site
+  build. It writes `.innsigle/public/verified.json`, and the templates show only
+  what that file lists as verified for the claim as it is now. A site that does
+  not add the verify step stops showing seals; its build prints one line that
+  names the command and does not fail.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's

@@ -13,6 +13,14 @@ src=".innsigle/public"
 # No-op for checkouts without an Innsigle issuer tree.
 [ -d "$src" ] || exit 0
 
+# -nt is also true when the results file does not exist.
+for claim in "$src"/claims/*.attestation.json; do
+  if [ "$claim" -nt "$src/verified.json" ]; then
+    echo "WARNING (innsigle): seal check results are missing or older than a claim, so seals are not shown; run \`innsigle verify --all --write-results\` before the site build" >&2
+    break
+  fi
+done
+
 out="${QUARTO_PROJECT_OUTPUT_DIR:-_site}"
 
 mkdir -p "$out/.well-known/innsigle"
