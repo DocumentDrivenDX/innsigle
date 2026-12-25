@@ -41,6 +41,8 @@
   recognizes a claim through endorsements only when the endorsed key URL equals
   the claim's signed `issuer.key_url`, and follows an intermediate endorser only
   under the URL it was endorsed with. Direct pins still match by key_id.
+- **`keys add` and `keys template` check `--key-id`:** an id that is not the
+  fingerprint of `--public-key` is refused with exit 4 and nothing is written.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's
