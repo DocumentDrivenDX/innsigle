@@ -24,8 +24,9 @@ import {
   slugOpts,
   validateConfig,
 } from "./config.mjs";
+import { COLOPHON_TYPE } from "./colophon-claim.mjs";
 import { proposeColo, syncProvenance, validateHumanInput } from "./provenance/index.mjs";
-import { checkAttestation, collectStatus, filesMatchingGlobs } from "./status.mjs";
+import { checkColophonAttestation, collectStatus, filesMatchingGlobs } from "./status.mjs";
 import { carryOver, confirmTTY } from "./review.mjs";
 import { attachEvidence, evidenceLines } from "./evidence.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
@@ -161,7 +162,7 @@ function issuerFromProject(project, err) {
 function buildClaim({ issuer, uri, digestHex, colophon, nowIso }) {
   return {
     innsigle: "1",
-    type: "https://innsigle.dev/claim/colophon/v1",
+    type: COLOPHON_TYPE,
     issued_at: nowIso(),
     issuer: {
       id: issuer.id,
@@ -267,7 +268,7 @@ function writeVerified({ outPath, attestation, project, contentBytes }) {
   let check;
   try {
     const written = JSON.parse(readFileSync(tmpPath, "utf8"));
-    check = checkAttestation({ attestation: written, keysDoc, contentBytes });
+    check = checkColophonAttestation({ attestation: written, keysDoc, contentBytes });
   } catch {
     check = { ok: false, reason: "unreadable written attestation" };
   }
@@ -527,7 +528,7 @@ function runSealAll(args, deps) {
           prev?.payload?.subjects?.[0]?.digest?.value === digestHex &&
           prev?.payload?.colophon?.composition === kind &&
           (!sidecarColo || jcs(prev?.payload?.colophon ?? null) === jcs({ ...sidecarColo, schema_version: "1" })) &&
-          (!keysDocForCheck || checkAttestation({ attestation: prev, keysDoc: keysDocForCheck, contentBytes }).ok)
+          (!keysDocForCheck || checkColophonAttestation({ attestation: prev, keysDoc: keysDocForCheck, contentBytes }).ok)
         ) {
           skipped++;
           continue;

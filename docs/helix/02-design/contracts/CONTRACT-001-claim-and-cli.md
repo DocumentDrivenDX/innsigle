@@ -260,7 +260,7 @@ Stored in a built tree at
 | `subjects` | array | yes | ≥1 output: `{path, digest{alg,value}, uri?}`; `path` tree-relative posix, no leading `/`, no `..` |
 | `derivation.schema_version` | string | yes | `"1"` |
 | `derivation.transform` | object | no | `{name, version?}` |
-| `derivation.inputs` | array | yes | ≥1 source: `{path, id?, digest, reviews[]}`; `reviews` holds human review attestations **verbatim** (never re-signed); MAY be empty (which verifies as `review_missing`) |
+| `derivation.inputs` | array | yes | ≥1 source: `{path, id?, digest, reviews[]}`; `path` source-root-relative posix, no leading `/`, no `..`; `reviews` holds human review attestations **verbatim** (never re-signed); MAY be empty (which verifies as `review_missing`) |
 | `colophon` | — | MUST NOT | A derivation transfers review, not authorship |
 
 **Verification** (per output, in this order; each failure names its reason):

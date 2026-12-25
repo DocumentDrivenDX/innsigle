@@ -28,11 +28,23 @@
   and `sync`), plus expanded secret redaction (`sk-ant-*`, `sk-proj-*`,
   `github_pat_*`, `gho_*`, `xox*`, `AIza*`, JWTs, Windows user paths).
 - **Ecosystem integrations:** Reusable composite GitHub Action (`action.yml`),
-  Astro and Eleventy/VitePress integration templates, and 256px PNG social mark
-  assets (`docs/sample/assets/marks/innsigle-*.png`).
+  which runs the CLI shipped at the ref named in `uses:`; Astro and
+  Eleventy/VitePress integration templates; and 256px PNG social mark assets
+  (`docs/sample/assets/marks/innsigle-*.png`).
 
 ### Fixed
 
+- **One colophon-claim schema check everywhere:** `verify`, `verify --all`,
+  `seal` and the browser verifier require `innsigle: "1"`, the colophon claim
+  type, an absolute `issuer.key_url`, a sha256 subject digest and a known
+  `colophon.composition` before reporting a claim as valid.
+- **Remote attestation discovery** picks the first well-known claim that is well
+  formed and names the fetched page's bytes. If none matches, `verify` reports
+  why the first signed one fails.
+- **Derivation input paths stay inside the source root:** `inputs[].path`
+  follows the same rule as `subjects[].path`, `verify --derived --source-root`
+  resolves symlinks before reading a source, and `derive` refuses a `--from`
+  whose resolved path is outside the project.
 - **Key status is decided from the signed `payload.issued_at`:** `verify`,
   `status`, review, derivation and remote endorsement checks used to judge
   `retired_at` and superseded `revoked_at` against the envelope's
