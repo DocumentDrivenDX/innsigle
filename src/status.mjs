@@ -160,7 +160,7 @@ export function globToRegExp(glob) {
  * document whose current claim name it has. States: VALID | STALE | ORPHAN |
  * AMBIGUOUS (several documents have that name and the claim covers none of
  * them) | LEGACY (the pre-A1 name of a document, or no document and a name that
- * its signed uri does not produce) | INVALID (unparsable claim file).
+ * its signed uri does not prove, see isCurrentName) | INVALID (unparsable claim file).
  * `attestation` is undefined for a LEGACY file and for one that is not JSON.
  * `candidates` are the rivals for the claim's name; more than one means the name
  * clashes.
@@ -234,7 +234,7 @@ export function collectStatus(project) {
     }
     if (!named.length) {
       const orphan = { name, fname, claimPath, attestation, state: "ORPHAN", source: null };
-      entries.push(isCurrentName(name, subject.uri, slugOpts(project)) ? orphan : legacy);
+      entries.push(isCurrentName(project, name, subject.uri) ? orphan : legacy);
       continue;
     }
     const covered = candidates.find((rel) => isCovered(rel, name));

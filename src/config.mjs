@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { COMPOSITIONS, publishedContentUri } from "./site-pages.mjs";
 import { DOC_ID_PATTERN, docIdOf } from "./frontmatter.mjs";
 
@@ -290,30 +290,41 @@ export function attestationSlug(repoRoot, contentPath, opts = {}) {
     }
   }
   if (!rel) rel = basename(contentPath);
-  return slugify(rel) || "content";
-}
-
-function slugify(path) {
-  return path.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const slug = rel
+    .split(sep)
+    .join("/")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "content";
 }
 
 /**
- * Whether a claim whose document is gone had a current name: the last segment
- * of its signed uri must produce that name. A legacy name never does.
+ * Whether a claim whose document is gone is proven to have a current name: its
+ * signed uri must be the default uri of a document path that has this claim
+ * name. An `id-<id>` name can never be proven, because the uri does not hold
+ * the id. Under content_root `/about/` stands for `about.md`, never for a file
+ * `about`, whose claim name is the legacy name of `about.md`.
+ * @param {ReturnType<typeof loadProject>} project
  * @param {string} name claim filename without .attestation.json
  * @param {string | undefined} uri signed subject uri
- * @param {{ idKey?: string }} opts
  */
-export function isCurrentName(name, uri, opts = {}) {
-  const last = /([^/]+)\/?$/.exec(uri || "")?.[1];
-  if (!last) return false;
-  if (opts.idKey && name.startsWith("id-")) {
-    return !last.toLowerCase().startsWith(name.toLowerCase());
-  }
-  const tail = `(^|-)${slugify(last)}`;
-  return (
-    (last.includes(".") && new RegExp(`${tail}$`, "i").test(name)) ||
-    new RegExp(`${tail}(-index)?-[a-z0-9]+$`, "i").test(name)
+export function isCurrentName({ config, repoRoot }, name, uri) {
+  const root = realpathish(resolve(repoRoot));
+  const contentRoot = config?.content_root;
+  const home = contentRoot ? join(contentRoot, "index.md") : "index.html";
+  const site = guessContentUri(config, root, join(root, home));
+  if (!site || typeof uri !== "string" || !uri.startsWith(site)) return false;
+  const path = uri.slice(site.length).replace(/\/$/, "");
+  const candidates = contentRoot
+    ? [path, `curated/${path}`, `generated/${path.replace(/^reference\//, "")}`]
+        .flatMap((p) => [p, `${p}.md`, `${p}/index.md`])
+        .filter((p) => extname(p))
+        .map((p) => join(root, contentRoot, p))
+    : ["", "public", "_site", "dist", "site"]
+        .flatMap((dir) => [join(root, dir, path), join(root, dir, path, "index.html")]);
+  return candidates.some(
+    (p) =>
+      guessContentUri(config, root, p) === uri && attestationSlug(root, p, { contentRoot }) === name,
   );
 }
 

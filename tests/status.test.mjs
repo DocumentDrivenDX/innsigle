@@ -166,20 +166,42 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     assert.match(r.stdout, /^VALID x\.html \(x-html\.attestation\.json\)$/m);
     assert.match(r.stdout, line);
 
-    writeFileSync(join(repo, "foo-html.html"), "<html>foo</html>\n");
-    seal(repo, env, "foo-html.html");
-    const looksCurrent = join(claims, "foo-html.attestation.json");
-    renameSync(join(claims, "foo-html-html.attestation.json"), looksCurrent);
-    unlinkSync(join(repo, "foo-html.html"));
+    const kept = [
+      ["foo-html", "html", "https://status.example/foo-html.html"],
+      ["foo-md", "md", "https://example.org/foo.md"],
+      ["about-us", "md", "https://status.example/about/"],
+      ["id-guide", "md", "https://status.example/guide/"],
+    ].map(([base, ext, uri]) => {
+      const file = join(repo, `${base}.${ext}`);
+      writeFileSync(file, `${base}\n`);
+      r = run(["seal", file, "--kind", "human-authored", "--uri", uri], { cwd: repo, env });
+      assert.equal(r.status, 0, r.stderr);
+      const path = join(claims, `${base}.attestation.json`);
+      renameSync(join(claims, `${base}-${ext}.attestation.json`), path);
+      unlinkSync(file);
+      return { base, path, bytes: readFileSync(path, "utf8") };
+    });
 
-    renameSync(join(repo, "x.html"), join(repo, "y.html"));
+    renameSync(join(repo, "x.html"), join(repo, "x.txt"));
+    r = run(["seal", "--all"], { cwd: repo, env });
+    assert.match(r.stderr, line, "reported although content_globs match no files");
+
+    unlinkSync(join(repo, "x.txt"));
+    writeFileSync(join(repo, "y.md"), "---\nid: y\n---\n\ny\n");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({ ...cfg, content_globs: ["*.md"], attestation_key: { frontmatter: "id" } }),
+    );
     r = run(["seal", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, line);
     assert.match(r.stderr, /removed orphan claim: x-html\.attestation\.json/);
     assert.equal(readFileSync(legacy, "utf8"), before);
-    assert.match(r.stderr, /^LEGACY - \(foo-html\.attestation\.json\)/m);
-    unlinkSync(looksCurrent);
+    for (const { base, path, bytes } of kept) {
+      assert.match(r.stderr, new RegExp(`^LEGACY - \\(${base}\\.attestation\\.json\\)`, "m"));
+      assert.equal(readFileSync(path, "utf8"), bytes);
+      unlinkSync(path);
+    }
     unlinkSync(legacy);
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr + r.stdout);

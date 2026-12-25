@@ -416,13 +416,13 @@ function runSealAll(args, deps) {
   }
 
   const files = filesMatchingGlobs(project.repoRoot, globs);
+  const { entries, rivalsOf } = collectStatus(project);
+  reportLegacy(entries, log);
   if (!files.length) {
     err("INVALID: content_globs matched no files");
     return 5;
   }
 
-  const { entries, rivalsOf } = collectStatus(project);
-  reportLegacy(entries, log);
   for (const rel of files) {
     const abs = join(project.repoRoot, rel);
     const problem = docIdProblem(project, abs, rel, rivalsOf) || sharedNameProblem(project, abs, rel, rivalsOf);
