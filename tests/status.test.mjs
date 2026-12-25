@@ -135,7 +135,7 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     const { repo, env } = setupRepo("legacy");
     const cfgPath = join(repo, ".innsigle/config.json");
     const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
-    writeFileSync(cfgPath, JSON.stringify({ ...cfg, content_globs: ["x.html"] }));
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, content_globs: ["*.html"] }));
     writeFileSync(join(repo, "x.html"), "<html>x</html>\n");
     seal(repo, env, "x.html");
     const claims = join(repo, ".innsigle/public/claims");
@@ -154,9 +154,9 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     assert.match(r.stdout, line);
 
     writeFileSync(join(repo, "x.html"), "<html>x2</html>\n");
-    for (const args of [["--stale"], ["x.html"], ["--all"]]) {
+    for (const [args, status] of [[["--stale"], 0], [["x.html", "--out", legacy], 5], [["x.html"], 0], [["--all"], 0]]) {
       r = run(["seal", ...args], { cwd: repo, env });
-      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.status, status, r.stderr);
       assert.match(r.stderr, line);
       assert.equal(readFileSync(legacy, "utf8"), before);
     }
@@ -165,6 +165,13 @@ describe("innsigle status / verify --all / seal --stale (PLAN-001 A5)", () => {
     assert.equal(r.status, 1, r.stderr + r.stdout);
     assert.match(r.stdout, /^VALID x\.html \(x-html\.attestation\.json\)$/m);
     assert.match(r.stdout, line);
+
+    renameSync(join(repo, "x.html"), join(repo, "y.html"));
+    r = run(["seal", "--all"], { cwd: repo, env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, line);
+    assert.match(r.stderr, /removed orphan claim: x-html\.attestation\.json/);
+    assert.equal(readFileSync(legacy, "utf8"), before);
     unlinkSync(legacy);
     r = run(["verify", "--all"], { cwd: repo, env });
     assert.equal(r.status, 0, r.stderr + r.stdout);

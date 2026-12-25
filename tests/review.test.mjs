@@ -285,6 +285,12 @@ describe("stable document id keying", () => {
     writeFileSync(join(repo, "docs/noid.md"), "---\ncomposition: mixed\nddx:\n  id: t.same\n---\n\nhi\n");
     writeFileSync(join(repo, "docs/two.md"), "---\ncomposition: mixed\nddx:\n  id: t.same\n---\n\nho\n");
     assert.equal(sealAll(quiet), 5);
+    const cfgPath = join(repo, ".innsigle/config.json");
+    const { content_globs: _, ...cfg } = JSON.parse(readFileSync(cfgPath, "utf8"));
+    writeFileSync(cfgPath, JSON.stringify(cfg));
+    const out = join(repo, "two.json");
+    assert.equal(runSeal(["docs/two.md", "--out", out], { nowIso: clock(T0), ...quiet }), 5);
+    assert.equal(existsSync(out), false);
   });
 
   it("content digest is the SHA-256 of the exact bytes, front matter included", () => {

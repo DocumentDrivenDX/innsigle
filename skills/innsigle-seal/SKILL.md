@@ -53,7 +53,7 @@ friction or cognitive load:
 1. **Status.** See what needs work:
 
 ```bash
-innsigle status          # VALID / STALE / ORPHAN / AMBIGUOUS / UNSEALED per claim
+innsigle status          # VALID / STALE / ORPHAN / AMBIGUOUS / LEGACY / UNSEALED per claim
 innsigle verify --all    # exits nonzero on any non-VALID (CI gate)
 ```
 

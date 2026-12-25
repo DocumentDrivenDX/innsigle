@@ -39,7 +39,10 @@
   `status`, `doctor` and `seal`, and `verify --all` now fails on it. Rename it to
   the current name of its document, or seal the document again and delete the
   file. `seal --stale` no longer migrates it, and no seal command changes or
-  deletes it. `verify <file>` and `verify <url>` still accept it.
+  deletes it. `verify <file>` and `verify <url>` still accept it. A claim whose
+  document is gone counts as LEGACY, not ORPHAN, when its name does not end in a
+  content extension. `seal --out` into `.innsigle/public/claims/` accepts only
+  the document's current name.
 
 ### Fixed
 

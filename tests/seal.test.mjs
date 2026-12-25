@@ -132,7 +132,7 @@ describe("documents with the same current claim name", () => {
     assert.equal(r.status, 0, r.stderr);
     const claims = join(repo, ".innsigle/public/claims");
     const attPath = join(claims, "docs-a-b-md.attestation.json");
-    const before = readFileSync(attPath, "utf8");
+    let before = readFileSync(attPath, "utf8");
     const listing = readdirSync(claims);
     writeFileSync(join(repo, "docs/a-b.md"), "# flat\n");
     writeFileSync(opLog, "");
@@ -148,9 +148,13 @@ describe("documents with the same current claim name", () => {
       assert.doesNotMatch(readFileSync(opLog, "utf8"), /read op:\/\//);
     };
     refused(["docs/a-b.md"], 5);
+    refused(["docs/a-b.md", "--out", attPath], 5);
     refused(["--all"], 5);
     refused(["--stale"], 2); // the stored claim is still valid
     writeFileSync(join(repo, "docs/a/b.md"), "# nested, edited\n");
+    refused(["--stale"], 2);
+    before = "{}\n";
+    writeFileSync(attPath, before);
     refused(["--stale"], 2);
 
     r = run(["seal", "docs/a-b.md", "--out", join(repo, "flat.json")], { cwd: repo, env });

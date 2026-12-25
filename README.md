@@ -172,7 +172,7 @@ Or use the website builder (no install):
 ## Everyday commands
 
 ```bash
-innsigle status                        # each claim: VALID / STALE / ORPHAN / AMBIGUOUS / UNSEALED
+innsigle status                        # each claim: VALID / STALE / ORPHAN / AMBIGUOUS / LEGACY / UNSEALED
 innsigle verify --all                  # CI gate: exits nonzero on any non-VALID
 innsigle seal --stale                  # re-seal only drifted claims
 innsigle seal ./post/index.qmd --auto  # colophon proposed from agent transcripts, review, seal
