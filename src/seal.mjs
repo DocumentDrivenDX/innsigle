@@ -205,15 +205,25 @@ function signAttestation(claim, privateKeyPem, nowIso) {
  */
 function claimNameProblem(project, abs, rel, bySlug, explicitOut = false) {
   const keyPath = project.config?.attestation_key?.frontmatter;
+  const id = keyPath && docIdOf(abs, keyPath);
   if (keyPath) {
-    const id = docIdOf(abs, keyPath);
     if (!id) return `${rel}: no ${keyPath} in front matter (attestation_key is configured)`;
     if (!DOC_ID_PATTERN.test(id)) {
       return `${rel}: ${keyPath} ${JSON.stringify(id)} must match ${DOC_ID_PATTERN} (lowercase, [a-z0-9._-])`;
     }
   }
-  if (explicitOut && !(keyPath && project.config.content_globs?.length)) return null;
-  return slugClash(project, abs, rel, bySlug, explicitOut);
+  if (!explicitOut) return slugClash(project, abs, rel, bySlug);
+  if (!keyPath || !project.config.content_globs?.length) return null;
+  const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
+  const clash = othersNamed(project, abs, slug, bySlug).filter(
+    (r) => inContentGlobs(project, r) && docIdOf(join(project.repoRoot, r), keyPath) === id,
+  );
+  return clash.length ? `${rel}: ${keyPath} ${JSON.stringify(id)} is also used by ${clash.join(", ")}` : null;
+}
+
+function othersNamed(project, abs, slug, bySlug) {
+  const self = realpathSync(abs);
+  return (bySlug.get(slug) || []).filter((r) => realpathSync(join(project.repoRoot, r)) !== self);
 }
 
 function inContentGlobs(project, rel) {
@@ -223,15 +233,13 @@ function inContentGlobs(project, rel) {
 
 /**
  * Problem string when another document seals to the same claim name: one that
- * is project content, or (unless `globsOnly`) whose current bytes the claim
- * already there covers.
+ * is project content, or whose current bytes the claim already there covers.
  */
-function slugClash(project, abs, rel, bySlug, globsOnly = false) {
+function slugClash(project, abs, rel, bySlug) {
   const slug = attestationSlug(project.repoRoot, abs, slugOpts(project));
-  const self = realpathSync(abs);
-  const others = (bySlug.get(slug) || []).filter((r) => realpathSync(join(project.repoRoot, r)) !== self);
+  const others = othersNamed(project, abs, slug, bySlug);
   if (!others.length) return null;
-  const stored = globsOnly ? undefined : previousPayload(join(project.claimsDir, `${slug}.attestation.json`));
+  const stored = previousPayload(join(project.claimsDir, `${slug}.attestation.json`));
   const sealed = stored?.subjects?.[0]?.digest?.value;
   const clash = others.filter(
     (r) => inContentGlobs(project, r) || (sealed && sha256Hex(readFileSync(join(project.repoRoot, r))) === sealed),

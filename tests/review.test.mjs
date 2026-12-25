@@ -299,6 +299,15 @@ describe("stable document id keying", () => {
     assert.equal(sealOut(), 0);
   });
 
+  it("--out accepts an id whose claim name another file's path also gives", () => {
+    const { repo, quiet } = setup({ extraConfig: { content_root: "docs" } });
+    const a = doc(repo, "a.md", "x-md");
+    mkdirSync(join(repo, "docs/id"));
+    writeFileSync(join(repo, "docs/id/x.md"), "# no id\n");
+    assert.equal(runSeal([a], { nowIso: clock(T0), ...quiet }), 5);
+    assert.equal(runSeal([a, "--out", join(repo, "a.json")], { nowIso: clock(T0), ...quiet }), 0);
+  });
+
   it("content digest is the SHA-256 of the exact bytes, front matter included", () => {
     const { repo, quiet } = setup();
     const p = doc(repo, "a.md", "t.a");

@@ -141,7 +141,10 @@ function isReviewPayload({ innsigle, type, issued_at: issuedAt, issuer, subjects
     (reviewer.name === undefined || isFilledString(reviewer.name)) &&
     (scope === "full" ||
       (Array.isArray(scope) && scope.length > 0 && scope.every(isFilledString) && new Set(scope).size === scope.length)) &&
-    (expiresAt === undefined || (isUtcTime(expiresAt) && !(Date.parse(expiresAt) <= Date.parse(issuedAt))))
+    (expiresAt === undefined ||
+      (isUtcTime(expiresAt) &&
+        !Number.isNaN(Date.parse(expiresAt)) &&
+        !(Date.parse(expiresAt) <= Date.parse(issuedAt))))
   );
 }
 

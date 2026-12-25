@@ -212,6 +212,7 @@ describe("browser verifier: reviews", () => {
       (p) => { p.review.scope = ["c1", "c1"]; },
       (p) => { p.review.expires_at = "2999-01-01"; },
       (p) => { p.review.expires_at = p.issued_at; },
+      (p) => { p.review.expires_at = "2026-13-45T00:00:00Z"; },
     ].map((change) => {
       const payload = structuredClone(valid);
       change(payload);
